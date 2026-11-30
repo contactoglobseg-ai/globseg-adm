@@ -580,7 +580,19 @@ function pintarPanel() {
   html += tablaCiclos("Pendientes de cobro", pendientes,
     "Nada pendiente. Cuando un periodo cumpla 30 días aparece acá.", true);
 
-  const cerrados = porEstado("cerrado"), enCurso = porEstado("en_curso");
+   // Por pagar: ya se facturó y el cliente todavía no paga. Antes quedaban
+  // mezclados en «Cerrados» con los pagados; la gerencia pidió verlos aparte
+  // (30-11-2026). Lo más antiguo primero, que es lo que hay que ir a cobrar.
+  // Un periodo va en una sola tabla: si estuviera en dos, su formulario y su
+  // casilla de selección quedarían repetidos.
+  const porPagar = porEstado("cerrado").filter(c => c.pago_estado === "por_cobrar");
+  const ordenPago = f.orden === "empresa" ? porPagar
+    : [...porPagar].sort((a, b) => (b.dias_desde_factura ?? -1) - (a.dias_desde_factura ?? -1));
+  html += tablaCiclos("Por pagar", ordenPago,
+    "Nada por pagar: todo lo facturado ya está pagado o factorizado.", true);
+
+  const cerrados = porEstado("cerrado").filter(c => c.pago_estado !== "por_cobrar");
+  const enCurso = porEstado("en_curso");
   if (enCurso.length) html += tablaCiclos("Periodos en curso", enCurso, "", false);
   if (cerrados.length) html += tablaCiclos("Cerrados", cerrados, "", false);
 
