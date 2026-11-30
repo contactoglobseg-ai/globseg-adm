@@ -4608,6 +4608,9 @@ async function pintarPrevencion() {
   podarSeleccion(P.selCarpeta, (P.datos.carpeta || []).filter(x => x.tiene_archivo).map(x => x.id));
   const elegido = guardados.find(g => String(g.id) === String(P.fuente));
   const tipo = tipos.find(t => t.codigo === P.tipo);
+  // Contrato o anexo: lo firma también la empresa.
+  const conEmpresaEnvio = (P.fuente === "nuevo" && tipo && tipo.firma_empresa)
+    || (elegido && tipos.some(t => t.firma_empresa && t.codigo === elegido.tipo_documento));
   const instalaciones = [...new Map(personas.filter(x => x.instalacion_id)
     .map(x => [x.instalacion_id, x.instalacion])).entries()];
   const visibles = P.instalacion
@@ -4634,7 +4637,9 @@ async function pintarPrevencion() {
         ${elegido ? `
         <div class="campo" style="grid-column:span 2"><span>De qué se trata</span>
           <p class="sub" style="margin:4px 0 0">${esc(elegido.tipo_nombre || elegido.tipo_documento || "—")}
-            · ${elegido.puntos_de_firma
+            · ${tipos.some(t => t.firma_empresa && t.codigo === elegido.tipo_documento)
+              ? "lo firman el trabajador y la empresa, al pie de todas las hojas"
+              : elegido.puntos_de_firma
               ? `la firma va en ${elegido.puntos_de_firma} ${elegido.puntos_de_firma === 1
                   ? "lugar marcado" : "lugares marcados"}`
               : "la firma va al pie de todas las hojas"}</p></div>` : ""}
@@ -4642,8 +4647,16 @@ async function pintarPrevencion() {
         <label class="campo" style="grid-column:span 2"><span>Qué documento es</span>
           <select id="p-tipo">
             <option value="">Elija uno…</option>
-            ${tipos.map(t => `<option value="${esc(t.codigo)}"
+            ${/* El contrato y el anexo van aparte: esos los firma también la
+                  empresa (src/prevencion.js, PLANTILLA_EMPRESA). */ ""}
+            <optgroup label="Prevención">
+            ${tipos.filter(t => !t.firma_empresa).map(t => `<option value="${esc(t.codigo)}"
               ${t.codigo === P.tipo ? " selected" : ""}>${esc(t.nombre)}</option>`).join("")}
+            </optgroup>
+            ${tipos.some(t => t.firma_empresa) ? `<optgroup label="Los firma también la empresa">
+            ${tipos.filter(t => t.firma_empresa).map(t => `<option value="${esc(t.codigo)}"
+              ${t.codigo === P.tipo ? " selected" : ""}>${esc(nombreConEmpresa(t))}</option>`).join("")}
+            </optgroup>` : ""}
           </select></label>
         <label class="campo" style="grid-column:span 2"><span>El archivo, en PDF</span>
           <span class="bt bt--fino" style="align-self:flex-start">${P.archivo
@@ -4651,6 +4664,11 @@ async function pintarPrevencion() {
           <input type="file" id="p-archivo" accept="application/pdf,.pdf" hidden></label>` : ""}
       </div>
 
+      ${conEmpresaEnvio ? aviso("bien", "Lo firman el trabajador y la empresa. ",
+        "El trabajador firma desde su teléfono, como siempre. La firma de la empresa sale a nombre "
+        + "del representante legal y se pone en Personas → Documentos → «Por firmar por la "
+        + "empresa». El documento queda firmado cuando están las dos, que van al pie de cada hoja.")
+        : ""}
       ${P.fuente === "nuevo" && tipo && tipo.base_legal
         ? `<p class="sub" style="padding:0 16px 12px">${esc(tipo.base_legal)}</p>` : ""}
       ${P.fuente === "nuevo" && tipo && tipo.vence && tipo.meses_validez ? aviso("bien",
@@ -4664,9 +4682,11 @@ async function pintarPrevencion() {
         : ""}</span>
         · <button class="bt bt--fino bt--chico" type="button" id="p-quitar">Quitar</button></p>
       <div id="p-visor"></div>
-      <p class="sub" style="padding:0 16px 12px">La firma va al pie de todas las hojas, más
+      <p class="sub" style="padding:0 16px 12px">${conEmpresaEnvio
+        ? "Las dos firmas van al pie de todas las hojas, más una hoja al final con el registro."
+        : `La firma va al pie de todas las hojas, más
         una hoja al final con el registro. Si este documento tiene su propio recuadro de
-        firma, guárdelo abajo y marque dónde va.</p>` : ""}
+        firma, guárdelo abajo y marque dónde va.`}</p>` : ""}
 
       <div class="caja__tit" style="padding-left:0"><h3 style="font-size:.95rem;margin:0">
         A quiénes</h3>
@@ -5043,6 +5063,10 @@ const TIPO_PUNTO_AYUDA = {
   instructor: "El nombre de quien mandó el documento a firmar. Va donde el papel "
     + "dice «DATOS INSTRUCTOR»; no es una firma suya.",
 };
+/** «Contrato de trabajo firmado» → «Contrato de trabajo»: en la lista para
+ *  mandar a firmar, «firmado» confunde, si todavía no lo está. */
+const nombreConEmpresa = t => String(t.nombre || "").replace(/\s+firmado$/i, "");
+
 const nombreTipoPunto = t =>
   (TIPOS_PUNTO.find(x => x.codigo === (t || "firma")) || TIPOS_PUNTO[0]).nombre;
 
@@ -6409,7 +6433,7 @@ async function sellarEnLosPuntos(d, bytesOriginal, puntos, op) {
   // El recuadro lleva la primera firma, que en prevención es la del
   // trabajador: es la que el documento pide en ese lugar. Las demás, si las
   // hubiera, salen completas en la hoja de registro.
-  const firma = firmas[0];
+  const firma = firmas.find(f => f.rol === "trabajador") || firmas[0];
   const hojas = pdf.getPages();
 
   // Si el documento tiene su propia casilla para el nombre —como la línea
@@ -6825,7 +6849,10 @@ async function pdfPrevencionSellado(d, op = {}) {
   // PDF no pueda dibujar no bota el documento entero: lo que importa en la
   // franja es el nombre, el RUT y la hora.
   const firmas = [];
-  for (const f of (d.firmas || [])) {
+  // El trabajador primero, a la izquierda, y la empresa a su lado, firme quien
+  // firme antes.
+  const orden = r => (r === "trabajador" ? 0 : 1);
+  for (const f of [...(d.firmas || [])].sort((a, b) => orden(a.rol) - orden(b.rol))) {
     let img = null;
     try { img = f.imagen ? await pdf.embedPng(f.imagen) : null; } catch (_) { img = null; }
     firmas.push({ ...f, img });
@@ -6870,10 +6897,12 @@ async function pdfPrevencionSellado(d, op = {}) {
       x += 150;
     }
 
+    // Con dos firmas (contrato: trabajador y empresa) la segunda llega al
+    // borde derecho, así que el número de hoja baja a la última línea.
     pagina.drawText(winansi(`${d.numero} · hoja ${i + 1} de ${hojas.length}`),
       { x: hoja.width - 34 - normal.widthOfTextAtSize(
           winansi(`${d.numero} · hoja ${i + 1} de ${hojas.length}`), 6.5),
-        y: FRANJA - 15, size: 6.5, font: normal, color: gris });
+        y: firmas.length > 1 ? 8 : FRANJA - 15, size: 6.5, font: normal, color: gris });
   });
 
   // La hoja de registro es la misma para los dos caminos de sellado.
