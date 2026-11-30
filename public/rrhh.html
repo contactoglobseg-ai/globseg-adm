@@ -5974,7 +5974,7 @@ async function guardarDatosEmpresa({ confirmar = false } = {}) {
 const DONDE_FALTA = {
   empresa:     "Datos de la empresa, acá abajo",
   ficha:       "Ficha de la persona",
-  contrato:    "Contrato vigente — «Corregir», en la ficha",
+  contrato:    "Contrato vigente — se completa acá abajo",
   instalacion: "La instalación, en Operaciones",
   documento:   "Este mismo formulario, acá arriba",
   bloque:      "Funciones del cargo",
@@ -6097,7 +6097,7 @@ function pintarPrevia() {
             `Faltan ${v.faltan_campos.length === 1 ? "un dato" : `${v.faltan_campos.length} datos`}. `,
             "En el texto salen como una línea de guiones. Complete esto y vuelva a ver cómo "
             + "queda; el documento no se puede generar con huecos adentro.")
-          + listaFaltantes(v.faltan_campos)
+          + listaFaltantes(v.faltan_campos) + completarContrato(v)
         : aviso("ojo", "Faltan datos. ",
             `El documento tiene ${v.faltan} ${v.faltan === 1 ? "campo" : "campos"} sin completar, `
             + "marcados con una línea. Complete la ficha o el contrato y vuelva a verlo.")) : ""}
@@ -6111,6 +6111,74 @@ function pintarPrevia() {
     </section>`;
   $("#d-generar").onclick = () => generarDocumento()
     .catch(e => decir($("#m-previa"), e.message, "error"));
+  conectarCompletarContrato(v);
+}
+
+/* Completar el contrato sin salir de Documentos (30-11-2026).
+ *
+ * El aviso decía «Contrato vigente — «Corregir», en la ficha» y nada más: había
+ * que ir a la ficha, buscar el contrato, corregirlo y volver a armar todo. Con
+ * 23 de 37 contratos sin el turno, era el paso donde se trababa cada contrato.
+ * Lo que es texto corto del contrato se escribe acá, se guarda en el contrato
+ * (queda en la bitácora igual que «Corregir») y la vista se vuelve a armar.
+ * Lo demás del contrato —montos, fechas— sigue en la ficha, que es donde se
+ * revisa con todo a la vista; para eso va el botón que la abre en el contrato. */
+const COMPLETAR_CONTRATO = {
+  turno_glosa:   { columna: "turno", rotulo: "Turno", ejemplo: "4x4 de 12 horas" },
+  resolucion_dt: { columna: "resolucion_dt", rotulo: "Resolución de la Dirección del Trabajo", ejemplo: "N° / año" },
+};
+
+function completarContrato(v) {
+  if (!v.contrato_id) return "";
+  const delContrato = (v.faltan_campos || []).filter(c => c.donde === "contrato");
+  if (!delContrato.length) return "";
+  const aca = delContrato.filter(c => COMPLETAR_CONTRATO[c.campo]);
+  const otros = delContrato.filter(c => !COMPLETAR_CONTRATO[c.campo]);
+  return `<form id="f-completar-contrato" style="padding:0 16px 14px">
+    ${aca.length ? `<div class="rejilla" style="padding:0">
+      ${aca.map(c => {
+        const k = COMPLETAR_CONTRATO[c.campo];
+        return `<label class="campo" style="grid-column:span 2"><span>${esc(k.rotulo)} (del contrato)</span>
+          <input name="${k.columna}" required autocomplete="off" placeholder="${esc(k.ejemplo)}"></label>`;
+      }).join("")}
+    </div>` : ""}
+    <div class="pie-form" style="padding:0">
+      ${aca.length ? `<button class="bt" type="submit">Guardar en el contrato y volver a ver</button>` : ""}
+      ${otros.length || !aca.length ? `<button class="bt bt--fino" type="button" id="bt-ir-contrato">
+        Abrir el contrato en la ficha</button>` : ""}
+      <span class="mensaje" id="m-completar"></span>
+    </div>
+    ${otros.length ? `<p class="sub" style="margin:6px 0 0">${esc(otros.map(c => c.rotulo).join(", "))}: se
+      corrige${otros.length === 1 ? "" : "n"} en la ficha, en el contrato vigente.</p>` : ""}
+  </form>`;
+}
+
+function conectarCompletarContrato(v) {
+  const f = $("#f-completar-contrato");
+  if (!f) return;
+  const ir_ = $("#bt-ir-contrato");
+  if (ir_) ir_.onclick = () => {
+    RRHH.verFicha = Number(DOCS.trabajador);
+    RRHH.editaContrato = v.contrato_id;
+    ir("personal");
+  };
+  f.onsubmit = async ev => {
+    ev.preventDefault();
+    const m = $("#m-completar"), bt = f.querySelector("button[type=submit]");
+    const datos = Object.fromEntries([...new FormData(f)].map(([k, x]) => [k, String(x).trim()]));
+    if (Object.values(datos).some(x => !x)) { decir(m, "Complete los campos.", "error"); return; }
+    bt.disabled = true;
+    decir(m, "Guardando en el contrato…");
+    try {
+      await pedir(`/rrhh/contratos/${v.contrato_id}`, { method: "PATCH", body: JSON.stringify(datos) });
+      await verPrevia();
+      const m2 = $("#m-previa");
+      if (m2) decir(m2, "Guardado en el contrato.", "ok");
+    } catch (e) {
+      decir(m, e.message, "error");
+      bt.disabled = false;
+    }
+  };
 }
 
 async function generarDocumento() {

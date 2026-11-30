@@ -653,6 +653,10 @@ export async function generar(env, quien, cuerpo,
     // Qué falta y dónde se arregla cada cosa. «Faltan 11 campos» obliga a
     // buscarlos a ojo entre la ficha, el contrato y las instalaciones.
     faltan_campos: explicarFaltantes(sinLlenar),
+    // El contrato del que salen los datos: con él la pantalla deja completar
+    // ahí mismo lo que falte del contrato (el turno, típicamente) en vez de
+    // mandar a buscarlo a la ficha.
+    contrato_id: contrato?.id ?? null,
     por_confirmar: porConfirmar || null,
     // Qué modifica, en palabras, para que la pantalla lo diga antes de generar
     // y el que abre el documento el año que viene no tenga que leerlo entero.
