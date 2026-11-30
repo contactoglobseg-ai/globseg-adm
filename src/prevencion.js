@@ -47,6 +47,25 @@ export const PLANTILLA = 'prevencion_archivo';
 /** De qué grupo de `tipos_documento` sale el catálogo. */
 const GRUPO = 'prevencion';
 
+/**
+ * Contratos y anexos que ya están en PDF, mandados desde esta misma pantalla.
+ *
+ * Los pidió la gerencia el 30-11-2026: tener el contrato hecho en Word,
+ * subirlo y que lo firmen el trabajador desde su teléfono y la empresa (José
+ * Garrido, o Joaquín por él) desde «Por firmar por la empresa». Usan otra
+ * plantilla, `archivo_con_empresa`, que es igual a la de prevención pero con
+ * dos firmantes: así la firma de la empresa, el estado «firmado» solo cuando
+ * están las dos, y la lista de José salen solos de lo que ya existía.
+ *
+ * Las dos firmas van **al pie de cada hoja**, una al lado de la otra. Los
+ * lugares marcados de la biblioteca son para una sola firma, la del
+ * trabajador, así que en estos no se usan.
+ */
+export const PLANTILLA_EMPRESA = 'archivo_con_empresa';
+export const MIGRACION_EMPRESA = '20261130150000_contrato_archivo_empresa.sql';
+const TIPOS_CON_EMPRESA = ['contrato', 'anexo'];
+export const llevaEmpresa = (codigo) => TIPOS_CON_EMPRESA.includes(codigo);
+
 export async function tablasListas(env) {
   try {
     await buscar(env,
@@ -70,9 +89,14 @@ export const avisoMigracion = () =>
  * vencimiento desde el 15-10. Por eso el IRL archivado **vence solo a los doce
  * meses** y vuelve a salir en las alertas de RRHH sin que nadie lo programe.
  */
-export const tipos = (env) =>
-  buscar(env, 'tipos_documento?select=codigo,nombre,base_legal,vence,meses_validez'
-    + `&grupo=eq.${GRUPO}&order=orden.asc`);
+export const tipos = async (env) => {
+  const filas = await buscar(env, 'tipos_documento?select=codigo,nombre,base_legal,vence,meses_validez'
+    + `&or=(grupo.eq.${GRUPO},codigo.in.(${TIPOS_CON_EMPRESA.join(',')}))&order=orden.asc`);
+  // Los de prevención primero, que son los de todos los días; el contrato y el
+  // anexo al final, marcados como que los firma también la empresa.
+  return [...filas.filter((t) => !llevaEmpresa(t.codigo)),
+          ...filas.filter((t) => llevaEmpresa(t.codigo)).map((t) => ({ ...t, firma_empresa: true }))];
+};
 
 /** A quiénes se les puede mandar: los que están trabajando hoy. */
 export const destinatarios = (env) =>
@@ -185,8 +209,18 @@ export async function enviar(env, quien, { bytes, nombre }, datos) {
   // **Congeladas al enviar.** Si mañana alguien mueve el recuadro de firma del
   // documento guardado, lo que ya se firmó tiene que seguir sellándose donde
   // se firmó. Mismo criterio que el cuerpo de un contrato.
-  const posiciones = guardado && Array.isArray(guardado.firmas) && guardado.firmas.length
+  const conEmpresa = llevaEmpresa(tipo.codigo);
+  const posiciones = !conEmpresa && guardado && Array.isArray(guardado.firmas) && guardado.firmas.length
     ? guardado.firmas : null;
+  if (conEmpresa) {
+    // Sin su migración la plantilla no existe y la inserción fallaría con un
+    // error de llave foránea que no le dice nada a nadie.
+    const p = await primero(env, `plantillas_documento?select=codigo&codigo=eq.${PLANTILLA_EMPRESA}`);
+    if (!p) {
+      return { error: `Falta aplicar la migración ${MIGRACION_EMPRESA} en Supabase para mandar `
+                      + 'contratos a firmar desde acá.', status: 503 };
+    }
+  }
 
   if (!guardado) await arch.subir(env, ruta, bytes, reconocido.tipo);
 
@@ -203,7 +237,7 @@ export async function enviar(env, quien, { bytes, nombre }, datos) {
   const numeros = await siguientesNumeros(env, activos.length);
   const filas = activos.map((t, i) => ({
     numero: numeros[i],
-    plantilla: PLANTILLA,
+    plantilla: conEmpresa ? PLANTILLA_EMPRESA : PLANTILLA,
     titulo: `${tipo.nombre} — ${t.nombre}`,
     trabajador_id: t.id,
     tipo_documento: tipo.codigo,
