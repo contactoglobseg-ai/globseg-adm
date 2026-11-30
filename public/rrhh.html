@@ -4311,8 +4311,10 @@ async function pintarDocumentos() {
     return;
   }
 
-  const { lista: todos } = await pedir("/documentos").then(r => ({ lista: r.documentos || [] }))
-    .catch(() => ({ lista: [] }));
+  const [{ lista: todos }, firmaEmpresa] = await Promise.all([
+    pedir("/documentos").then(r => ({ lista: r.documentos || [] })).catch(() => ({ lista: [] })),
+    pedir("/documentos/por-firmar-empresa").catch(() => ({ visible: false, documentos: [] })),
+  ]);
   // Los de prevención salen en su propia sección, agrupados por envío. Un IRL
   // mandado a doce guardias son doce filas, y con dos envíos esta tabla deja
   // de poder leerse justo para lo que sirve: encontrar un contrato.
@@ -4367,6 +4369,7 @@ async function pintarDocumentos() {
   }
 
   $("#app").innerHTML = `
+    ${seccionFirmaEmpresa(firmaEmpresa)}
     <section class="caja">
       <div class="caja__tit"><h2>Nuevo documento</h2>
         <span class="nota">Se arma con los datos de la ficha y del contrato</span></div>
@@ -6218,6 +6221,42 @@ async function pintarAbierto() {
    que al firmarlo, anularlo o archivarlo hay que repintar la que se está
    mirando: llamar siempre a `pintarDocumentos()` sacaba a la prevencionista de
    su pestaña cada vez que archivaba un IRL. */
+/* «Por firmar por la empresa»: lo que espera la firma del representante legal.
+ * La ven José, que es a cuyo nombre sale la firma, y Joaquín, que firma por él
+ * en un caso extremo (FIRMA_EMPRESA_USUARIOS en wrangler.jsonc); a los demás el
+ * servidor les contesta `visible: false` y la sección no aparece. Lo más
+ * antiguo arriba. «Abrir» lleva al documento, con el recuadro de la firma de
+ * la empresa al final, igual que desde «Documentos generados». */
+function seccionFirmaEmpresa(r) {
+  if (!r || !r.visible) return "";
+  const lista = r.documentos || [];
+  const dias = iso => Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86400000));
+  return `<section class="caja" id="d-firma-empresa">
+    <div class="caja__tit"><h2>Por firmar por la empresa</h2>
+      <span class="nota">${lista.length
+        ? `${lista.length} documento${lista.length === 1 ? "" : "s"} esperando la firma de la empresa`
+        : "Nada pendiente"}</span></div>
+    ${lista.length ? `<div class="desliza"><table class="generados">
+      <thead><tr><th>N°</th><th>Documento</th><th>Persona</th><th>Las otras firmas</th>
+        <th>Generado</th><th></th></tr></thead><tbody>
+      ${lista.map(d => `<tr>
+        <td class="nowrap"><b>${esc(d.numero)}</b></td>
+        <td>${esc(d.plantilla_nombre)}</td>
+        <td>${esc(d.trabajador || "—")}${d.trabajador_rut
+          ? `<span class="sub">${esc(rutLindoSeguro(d.trabajador_rut))}</span>` : ""}</td>
+        <td>${d.faltan_otros.length
+          ? `<span class="sello e-solicitar_oc">Falta: ${esc(d.faltan_otros.map(rolRotulo).join(", ").toLowerCase())}</span>`
+          : `<span class="sello e-cerrado">${esc(d.firmaron_otros.map(rolRotulo).join(", ") || "—")} ya firmó</span>`}</td>
+        <td class="nowrap">${fecha(String(d.creado_en).slice(0, 10))}<span class="sub">${
+          dias(d.creado_en) ? `hace ${dias(d.creado_en)} día${dias(d.creado_en) === 1 ? "" : "s"}` : "hoy"}</span></td>
+        <td class="celda-acciones">
+          <button class="bt" type="button" data-abrir="${d.id}">Abrir y firmar</button></td>
+      </tr>`).join("")}
+    </tbody></table></div>`
+    : `<p class="sub" style="padding:0 16px 14px">Todos los documentos tienen la firma de la empresa.</p>`}
+  </section>`;
+}
+
 const repintarDocs = () =>
   (estado.vista === "prevencion" ? pintarPrevencion() : pintarDocumentos());
 

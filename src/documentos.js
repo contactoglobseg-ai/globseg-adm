@@ -726,6 +726,38 @@ export const listar = (env, { trabajador_id, estado } = {}) =>
     + (estado ? `&estado=eq.${encodeURIComponent(estado)}` : '')
     + '&order=creado_en.desc&limit=300');
 
+/**
+ * Lo que espera la firma de la empresa: contratos, anexos, finiquitos y todo
+ * documento cuya plantilla lleve la firma `empleador`, sin anular y sin esa
+ * firma todavía.
+ *
+ * La gerencia pidió (30-11-2026) que José Garrido —el representante legal, a
+ * cuyo nombre sale la firma— tenga a la vista lo que le falta firmar, y que
+ * Joaquín también lo vea, porque en un caso extremo firma él por José. Quiénes
+ * lo ven lo dice FIRMA_EMPRESA_USUARIOS en wrangler.jsonc. No cambia quién
+ * PUEDE firmar: eso sigue igual que antes.
+ */
+export async function porFirmarEmpresa(env) {
+  const docs = await buscar(env, 'v_documentos_generados?select=id,numero,plantilla_nombre,titulo,'
+    + 'trabajador,trabajador_rut,firmantes,creado_en,creado_por&estado=eq.por_firmar'
+    + '&firmantes=ilike.*empleador*&order=creado_en.asc&limit=300');
+  if (!docs.length) return [];
+  const firmas = await buscar(env, `firmas_documento?select=documento_id,rol`
+    + `&documento_id=in.(${docs.map((d) => d.id).join(',')})`);
+  const puestas = new Map();
+  for (const f of firmas) {
+    if (!puestas.has(f.documento_id)) puestas.set(f.documento_id, new Set());
+    puestas.get(f.documento_id).add(f.rol);
+  }
+  return docs
+    .filter((d) => !puestas.get(d.id)?.has('empleador'))
+    .map((d) => {
+      const otros = d.firmantes.split(',').map((r) => r.trim()).filter((r) => r && r !== 'empleador');
+      return { ...d, firmaron_otros: otros.filter((r) => puestas.get(d.id)?.has(r)),
+               faltan_otros: otros.filter((r) => !puestas.get(d.id)?.has(r)) };
+    });
+}
+
 export async function ver(env, id) {
   const d = await primero(env, `documentos_generados?select=*&id=eq.${entero(id)}`);
   if (!d) return null;

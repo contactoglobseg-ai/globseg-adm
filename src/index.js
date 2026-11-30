@@ -1643,6 +1643,17 @@ async function api(request, env, url, usuario) {
       }) });
     }
 
+    // Lo que espera la firma de la empresa, para José y Joaquín. Al resto se
+    // le contesta que no le corresponde verlo, sin la lista.
+    if (sub === '/por-firmar-empresa' && metodo === 'GET') {
+      const quienes = String(env.FIRMA_EMPRESA_USUARIOS || '').split(',')
+        .map((u) => u.trim().toLowerCase()).filter(Boolean);
+      if (!quienes.includes(String(usuario.usuario).toLowerCase())) {
+        return json({ visible: false, documentos: [] });
+      }
+      return json({ visible: true, documentos: await docs.porFirmarEmpresa(env) });
+    }
+
     // ------------------------------------------- prevención de riesgos
     //
     // Acá no se arma nada: la prevencionista sube el PDF que ya tiene hecho y

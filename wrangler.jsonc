@@ -12,7 +12,11 @@
   // tocan, y por eso SUPABASE_SERVICE_KEY y SESION_SECRETO siguen en el panel.
   // La URL del proyecto no es secreta: va en el código de cualquier app Supabase.
   "vars": {
-    "SUPABASE_URL": "https://hjoljdjjsobweqbvlijr.supabase.co"
+    "SUPABASE_URL": "https://hjoljdjjsobweqbvlijr.supabase.co",
+    // Quiénes ven en Personas → Documentos la lista «Por firmar por la
+    // empresa»: José (representante legal) y Joaquín, que firma por él en un
+    // caso extremo. Separados por coma. Ver docs.porFirmarEmpresa.
+    "FIRMA_EMPRESA_USUARIOS": "jgarridoh,jgarridob"
   },
   "observability": { "enabled": true },
 
