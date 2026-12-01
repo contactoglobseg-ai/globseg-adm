@@ -1186,19 +1186,32 @@ async function pintarRrhh() {
 }
 
 // ------------------------------------------------------------- personal
-async function pintarPersonal() {
+async function pintarPersonal(soloFiltrar = false) {
   if (RRHH.verFicha) return pintarFicha(RRHH.verFicha);
   if (RRHH.verIngreso) return pintarFichaIngreso(RRHH.verIngreso);
 
-  const [{ personal }, ingresos] = await Promise.all([
-    pedir("/rrhh/personal"),
-    // Si la migración de la ficha de ingreso todavía no corrió, esto no puede
-    // dejar sin pantalla al resto: la lista queda vacía con su aviso.
-    pedir("/rrhh/fichas-ingreso").catch(e => ({ fichas: [], sin_tabla: true, aviso: e.message })),
-    catalogosRrhh(),
-  ]);
-  RRHH.personal = personal;
-  RRHH.ingresos = ingresos;
+  // Al escribir en «Buscar» se filtra lo que ya está cargado: volver a pedir
+  // la lista al servidor en cada pausa era lento, y mientras llegaba el
+  // cuadro se reemplazaba y se perdía lo que se seguía escribiendo.
+  let personal, ingresos;
+  if (soloFiltrar && RRHH.personal && RRHH.ingresos) {
+    ({ personal, ingresos } = RRHH);
+  } else {
+    let r;
+    [r, ingresos] = await Promise.all([
+      pedir("/rrhh/personal"),
+      // Si la migración de la ficha de ingreso todavía no corrió, esto no puede
+      // dejar sin pantalla al resto: la lista queda vacía con su aviso.
+      pedir("/rrhh/fichas-ingreso").catch(e => ({ fichas: [], sin_tabla: true, aviso: e.message })),
+      catalogosRrhh(),
+    ]);
+    personal = r.personal;
+    RRHH.personal = personal;
+    RRHH.ingresos = ingresos;
+  }
+  // Quien estaba escribiendo sigue escribiendo: se recuerda dónde iba el cursor.
+  const enBusca = document.activeElement?.id === "f-busca";
+  const cursor = enBusca ? document.activeElement.selectionStart : null;
 
   const q = RRHH.busca.trim().toLowerCase();
   const lista = personal
@@ -1257,8 +1270,13 @@ async function pintarPersonal() {
     clearTimeout(RRHH._t);
     // Se espera a que deje de escribir: repintar en cada tecla con 150 filas
     // hace saltar el cursor.
-    RRHH._t = setTimeout(pintarPersonal, 220);
+    RRHH._t = setTimeout(() => pintarPersonal(true), 220);
   };
+  if (enBusca) {
+    busca.focus();
+    const n = Math.min(cursor ?? busca.value.length, busca.value.length);
+    busca.setSelectionRange(n, n);
+  }
   $("#f-activos").onchange = e => { RRHH.soloActivos = e.target.value === "si"; pintarPersonal(); };
   document.querySelectorAll("[data-ficha]").forEach(b => {
     b.onclick = () => {
@@ -1662,28 +1680,28 @@ function pintarNuevaPersona() {
           <label class="campo"><span>Nombres *</span><input name="nombres" required autocomplete="off"></label>
           <label class="campo"><span>Apellido paterno *</span><input name="apellido_paterno" required autocomplete="off"></label>
           <label class="campo"><span>Apellido materno</span><input name="apellido_materno" autocomplete="off"></label>
-          <label class="campo"><span>RUT *</span><input name="rut" required placeholder="12.345.678-9"></label>
-          <label class="campo"><span>Fecha de nacimiento</span><input type="date" name="fecha_nacimiento"></label>
+          <label class="campo"><span>RUT *</span><input autocomplete="off" name="rut" required placeholder="12.345.678-9"></label>
+          <label class="campo"><span>Fecha de nacimiento</span><input autocomplete="off" type="date" name="fecha_nacimiento"></label>
           <label class="campo"><span>Sexo</span><select name="sexo"><option value="">—</option>
             <option value="F">Femenino</option><option value="M">Masculino</option><option value="X">Otro</option></select></label>
-          <label class="campo"><span>Teléfono</span><input name="telefono" inputmode="tel" placeholder="+56 9 ..."></label>
+          <label class="campo"><span>Teléfono</span><input autocomplete="off" name="telefono" inputmode="tel" placeholder="+56 9 ..."></label>
           <label class="campo"><span>Correo</span><input name="email" type="email" autocomplete="off"></label>
           <label class="campo"><span>Cargo</span><select name="cargo">
             ${c.cargos.map(x => `<option value="${x}">${rotCargo(x)}</option>`).join("")}</select></label>
           <label class="campo"><span>Instalación habitual</span><select name="instalacion_id">
             <option value="">Sin asignar</option>
             ${c.instalaciones.map(i => `<option value="${i.id}">${esc(i.nombre)}</option>`).join("")}</select></label>
-          <label class="campo"><span>Fecha de ingreso</span><input type="date" name="fecha_ingreso"></label>
+          <label class="campo"><span>Fecha de ingreso</span><input autocomplete="off" type="date" name="fecha_ingreso"></label>
           <label class="campo"><span>AFP</span><select name="afp"><option value="">—</option>
             ${c.afps.map(a => `<option value="${esc(a.nombre)}">${esc(a.nombre)} (${a.comision}%)</option>`).join("")}</select></label>
           <label class="campo"><span>Salud</span><select name="salud_sistema"><option value="">—</option>
             <option value="fonasa">Fonasa</option><option value="isapre">Isapre</option></select></label>
           <label class="campo"><span>Isapre</span><input name="salud_isapre" autocomplete="off"></label>
-          <label class="campo"><span>Plan de isapre (UF)</span><input name="salud_plan_uf" inputmode="decimal"></label>
+          <label class="campo"><span>Plan de isapre (UF)</span><input autocomplete="off" name="salud_plan_uf" inputmode="decimal"></label>
           <label class="campo"><span>Dirección</span><input name="direccion" autocomplete="off"></label>
           <label class="campo"><span>Comuna</span><input name="comuna" autocomplete="off"></label>
           <label class="campo"><span>Contacto de emergencia</span><input name="emergencia_nombre" autocomplete="off"></label>
-          <label class="campo"><span>Teléfono de emergencia</span><input name="emergencia_telefono" inputmode="tel"></label>
+          <label class="campo"><span>Teléfono de emergencia</span><input autocomplete="off" name="emergencia_telefono" inputmode="tel"></label>
         </div>
         <div class="pie-form">
           <button class="bt" type="submit">Crear</button>
@@ -2501,38 +2519,38 @@ function seccionDatos(t, c) {
   return `<section class="caja">
     <div class="caja__tit"><h2>Datos personales y previsionales</h2>
       <span class="nota">Usuario de asistencia: ${esc(t.usuario)}</span></div>
-    <form id="f-ficha">
+    <form id="f-ficha" autocomplete="off">
       <p class="nota" style="margin:0;padding:0 16px .4rem">Nombre y RUT: corrija acá si quedaron mal escritos
         (por ejemplo, los dos apellidos en un solo campo). No cambia su usuario ni su clave,
         y lo ya firmado conserva el nombre con que se firmó.</p>
       <div class="rejilla">
-        <label class="campo"><span>Nombres *</span><input name="nombres" value="${v("nombres")}"
+        <label class="campo"><span>Nombres *</span><input autocomplete="off" name="nombres" value="${v("nombres")}"
           autocomplete="off"${t.nombres || t.apellido_paterno ? " required" : ""}></label>
-        <label class="campo"><span>Apellido paterno *</span><input name="apellido_paterno"
+        <label class="campo"><span>Apellido paterno *</span><input autocomplete="off" name="apellido_paterno"
           value="${v("apellido_paterno")}" autocomplete="off"${t.nombres || t.apellido_paterno ? " required" : ""}></label>
-        <label class="campo"><span>Apellido materno</span><input name="apellido_materno"
+        <label class="campo"><span>Apellido materno</span><input autocomplete="off" name="apellido_materno"
           value="${v("apellido_materno")}" autocomplete="off"></label>
         <label class="campo"><span>RUT${t.rut ? " *" : ""}</span><input name="rut" autocomplete="off"
           value="${t.rut ? esc(rutLindoSeguro(t.rut)) : ""}" placeholder="12.345.678-9"${t.rut ? " required" : ""}></label>
       </div>
       <div class="rejilla">
-        <label class="campo"><span>Teléfono</span><input name="telefono" value="${v("telefono")}"></label>
-        <label class="campo"><span>Correo</span><input name="email" type="email" value="${v("email")}"></label>
-        <label class="campo"><span>Fecha de nacimiento</span><input type="date" name="fecha_nacimiento" value="${v("fecha_nacimiento")}"></label>
+        <label class="campo"><span>Teléfono</span><input autocomplete="off" name="telefono" value="${v("telefono")}"></label>
+        <label class="campo"><span>Correo</span><input autocomplete="off" name="email" type="email" value="${v("email")}"></label>
+        <label class="campo"><span>Fecha de nacimiento</span><input autocomplete="off" type="date" name="fecha_nacimiento" value="${v("fecha_nacimiento")}"></label>
         <label class="campo"><span>Sexo</span><select name="sexo"><option value="">—</option>
           <option value="F"${sel("sexo", "F")}>Femenino</option>
           <option value="M"${sel("sexo", "M")}>Masculino</option>
           <option value="X"${sel("sexo", "X")}>Otro</option></select></label>
-        <label class="campo"><span>Nacionalidad</span><input name="nacionalidad" value="${v("nacionalidad")}"></label>
-        <label class="campo"><span>Estado civil</span><input name="estado_civil" value="${v("estado_civil")}"></label>
-        <label class="campo" style="grid-column:span 2"><span>Dirección</span><input name="direccion" value="${v("direccion")}"></label>
-        <label class="campo"><span>Comuna</span><input name="comuna" value="${v("comuna")}"></label>
-        <label class="campo"><span>Región</span><input name="region" value="${v("region")}"></label>
+        <label class="campo"><span>Nacionalidad</span><input autocomplete="off" name="nacionalidad" value="${v("nacionalidad")}"></label>
+        <label class="campo"><span>Estado civil</span><input autocomplete="off" name="estado_civil" value="${v("estado_civil")}"></label>
+        <label class="campo" style="grid-column:span 2"><span>Dirección</span><input autocomplete="off" name="direccion" value="${v("direccion")}"></label>
+        <label class="campo"><span>Comuna</span><input autocomplete="off" name="comuna" value="${v("comuna")}"></label>
+        <label class="campo"><span>Región</span><input autocomplete="off" name="region" value="${v("region")}"></label>
 
-        <label class="campo"><span>Fecha de ingreso a la empresa</span><input type="date" name="fecha_ingreso" value="${v("fecha_ingreso")}"></label>
-        <label class="campo"><span>Años previos acreditados</span><input name="anios_previos" inputmode="numeric" value="${v("anios_previos")}"></label>
-        <label class="campo"><span>Saldo de feriado inicial</span><input name="feriado_saldo_inicial" inputmode="decimal" value="${v("feriado_saldo_inicial")}"></label>
-        <label class="campo"><span>Ese saldo es al día</span><input type="date" name="feriado_saldo_al" value="${v("feriado_saldo_al")}"></label>
+        <label class="campo"><span>Fecha de ingreso a la empresa</span><input autocomplete="off" type="date" name="fecha_ingreso" value="${v("fecha_ingreso")}"></label>
+        <label class="campo"><span>Años previos acreditados</span><input autocomplete="off" name="anios_previos" inputmode="numeric" value="${v("anios_previos")}"></label>
+        <label class="campo"><span>Saldo de feriado inicial</span><input autocomplete="off" name="feriado_saldo_inicial" inputmode="decimal" value="${v("feriado_saldo_inicial")}"></label>
+        <label class="campo"><span>Ese saldo es al día</span><input autocomplete="off" type="date" name="feriado_saldo_al" value="${v("feriado_saldo_al")}"></label>
 
         <label class="campo"><span>AFP</span><select name="afp"><option value="">—</option>
           ${c.afps.map(a => `<option value="${esc(a.nombre)}"${sel("afp", a.nombre)}>${esc(a.nombre)} (${a.comision}%)</option>`).join("")}</select></label>
@@ -2542,27 +2560,27 @@ function seccionDatos(t, c) {
         <label class="campo"><span>Salud</span><select name="salud_sistema"><option value="">—</option>
           <option value="fonasa"${sel("salud_sistema", "fonasa")}>Fonasa</option>
           <option value="isapre"${sel("salud_sistema", "isapre")}>Isapre</option></select></label>
-        <label class="campo"><span>Isapre</span><input name="salud_isapre" value="${v("salud_isapre")}"></label>
-        <label class="campo"><span>Plan pactado (UF)</span><input name="salud_plan_uf" inputmode="decimal" value="${v("salud_plan_uf")}"></label>
-        <label class="campo"><span>APV mensual</span><input name="apv_monto" inputmode="numeric" value="${v("apv_monto")}"></label>
-        <label class="campo"><span>Caja de compensación</span><input name="caja_compensacion" value="${v("caja_compensacion")}"></label>
+        <label class="campo"><span>Isapre</span><input autocomplete="off" name="salud_isapre" value="${v("salud_isapre")}"></label>
+        <label class="campo"><span>Plan pactado (UF)</span><input autocomplete="off" name="salud_plan_uf" inputmode="decimal" value="${v("salud_plan_uf")}"></label>
+        <label class="campo"><span>APV mensual</span><input autocomplete="off" name="apv_monto" inputmode="numeric" value="${v("apv_monto")}"></label>
+        <label class="campo"><span>Caja de compensación</span><input autocomplete="off" name="caja_compensacion" value="${v("caja_compensacion")}"></label>
 
-        <label class="campo"><span>Banco</span><input name="banco" value="${v("banco")}"></label>
-        <label class="campo"><span>Tipo de cuenta</span><input name="cuenta_tipo" value="${v("cuenta_tipo")}"></label>
-        <label class="campo"><span>N° de cuenta</span><input name="cuenta_numero" value="${v("cuenta_numero")}"></label>
+        <label class="campo"><span>Banco</span><input autocomplete="off" name="banco" value="${v("banco")}"></label>
+        <label class="campo"><span>Tipo de cuenta</span><input autocomplete="off" name="cuenta_tipo" value="${v("cuenta_tipo")}"></label>
+        <label class="campo"><span>N° de cuenta</span><input autocomplete="off" name="cuenta_numero" value="${v("cuenta_numero")}"></label>
 
-        <label class="campo"><span>Contacto de emergencia</span><input name="emergencia_nombre" value="${v("emergencia_nombre")}"></label>
-        <label class="campo"><span>Teléfono de emergencia</span><input name="emergencia_telefono" value="${v("emergencia_telefono")}"></label>
-        <label class="campo"><span>Parentesco</span><input name="emergencia_parentesco" value="${v("emergencia_parentesco")}"></label>
+        <label class="campo"><span>Contacto de emergencia</span><input autocomplete="off" name="emergencia_nombre" value="${v("emergencia_nombre")}"></label>
+        <label class="campo"><span>Teléfono de emergencia</span><input autocomplete="off" name="emergencia_telefono" value="${v("emergencia_telefono")}"></label>
+        <label class="campo"><span>Parentesco</span><input autocomplete="off" name="emergencia_parentesco" value="${v("emergencia_parentesco")}"></label>
 
-        <label class="campo"><span>Talla de uniforme</span><input name="talla_uniforme" value="${v("talla_uniforme")}"></label>
-        <label class="campo"><span>Talla de zapato</span><input name="talla_zapato" value="${v("talla_zapato")}"></label>
-        <label class="campo"><span>Licencia de conducir</span><input name="licencia_conducir" value="${v("licencia_conducir")}"></label>
-        <label class="campo"><span>Nivel de estudios</span><input name="nivel_estudios" value="${v("nivel_estudios")}"></label>
+        <label class="campo"><span>Talla de uniforme</span><input autocomplete="off" name="talla_uniforme" value="${v("talla_uniforme")}"></label>
+        <label class="campo"><span>Talla de zapato</span><input autocomplete="off" name="talla_zapato" value="${v("talla_zapato")}"></label>
+        <label class="campo"><span>Licencia de conducir</span><input autocomplete="off" name="licencia_conducir" value="${v("licencia_conducir")}"></label>
+        <label class="campo"><span>Nivel de estudios</span><input autocomplete="off" name="nivel_estudios" value="${v("nivel_estudios")}"></label>
         <label class="campo"><span>¿Acredita discapacidad?</span><select name="discapacidad">
           <option value="false"${t.discapacidad ? "" : " selected"}>No</option>
           <option value="true"${t.discapacidad ? " selected" : ""}>Sí</option></select></label>
-        <label class="campo" style="grid-column:span 2"><span>Observaciones</span><input name="observaciones" value="${v("observaciones")}"></label>
+        <label class="campo" style="grid-column:span 2"><span>Observaciones</span><input autocomplete="off" name="observaciones" value="${v("observaciones")}"></label>
       </div>
       <div class="pie-form">
         <button class="bt" type="submit">Guardar ficha</button>
