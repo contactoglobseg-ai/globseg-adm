@@ -255,6 +255,7 @@ export const CAMPOS = {
 
   // La instalación — su dirección de calle la mantiene operaciones.
   lugar_trabajo: ['instalacion', 'Dirección del lugar de trabajo'],
+  lugar_instalacion: ['instalacion', 'Instalación y dirección del lugar de trabajo'],
 
   // El anexo: lo que cambia lo escribe quien lo genera, en el mismo formulario.
   rige_desde:        ['documento', 'Desde cuándo rige el cambio'],
@@ -378,6 +379,13 @@ export function datosLaborales({ trabajador, contrato, instalacion, empresa, hoy
   if (contrato) {
     d.cargo = contrato.cargo;
     d.lugar_trabajo = lugar;
+    // El contrato nombra la instalación además de su dirección: «COPEC ANTF,
+    // Av. Grecia 1000, comuna de Antofagasta…». La dirección sola no la
+    // reconoce nadie, y en las que no tienen calle cargada quedaba solo la
+    // comuna. Si la instalación no tiene nada más que el nombre, `lugarDe` ya
+    // devuelve el nombre y no se repite.
+    d.lugar_instalacion = instalacion && lugar && lugar !== instalacion.nombre
+      ? `${instalacion.nombre}, ${lugar}` : lugar;
     d.desde_funcion = fechaLarga(contrato.fecha_inicio);
     d.desde_sueldo = fechaLarga(contrato.fecha_inicio);
     d.resolucion_dt = contrato.resolucion_dt;
