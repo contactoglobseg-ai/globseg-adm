@@ -4184,6 +4184,59 @@ function bloqueAnexo(c) {
       + "la cuentan en el lugar nuevo.")}`;
 }
 
+/* El anexo que renueva un contrato a plazo fijo. Solo pregunta una cosa:
+   hasta cuándo, o si pasa a indefinido. Desde cuándo rige no se pregunta: es
+   el día siguiente al vencimiento de hoy, para que no quede un día sin
+   contrato. Las reglas de la ley (un año como máximo, la segunda renovación
+   lo deja indefinido) las revisa el servidor. */
+const RENOVACION = "anexo_renovacion";
+function bloqueRenovacion() {
+  const k = DOCS.cambios, ct = DOCS.contrato;
+  if (!DOCS.trabajador) {
+    return `<p class="sub" style="padding:0 16px 12px">Elija a la persona y acá aparece
+      cuándo vence su contrato, para elegir hasta cuándo se renueva.</p>`;
+  }
+  if (!ct) {
+    return aviso("ojo", "Esta persona no tiene contrato vigente cargado. ",
+      "La renovación modifica un contrato, así que primero hay que cargarlo en Fichas.");
+  }
+  if (ct.tipo === "indefinido") {
+    return aviso("ojo", "Este contrato ya es indefinido. ",
+      "No tiene plazo que renovar. Si lo que cambia es otra cosa, use «Anexo de contrato (cambio de condiciones)».");
+  }
+  const modo = k.renovacion || "plazo";
+  const rige = ct.fecha_termino ? fecha(sumarUnDia(ct.fecha_termino)) : "hoy";
+  const opcion = (v, rot) => `<label style="display:flex;gap:8px;align-items:center;font-size:.84rem;
+      color:var(--texto);font-weight:500;cursor:pointer">
+      <input type="radio" name="x-renov" value="${v}" style="${ESTILO_CASILLA}"${
+        modo === v ? " checked" : ""}><span>${rot}</span></label>`;
+  return `
+    <div class="rejilla" style="padding-top:0">
+      <div class="campo" style="grid-column:span 2"><span>Contrato de hoy</span>
+        <p style="margin:4px 0 0;font-size:.86rem;color:var(--texto)">${
+          ct.tipo === "por_obra" ? "Por obra" : "Plazo fijo"} desde ${fecha(ct.fecha_inicio)}${
+          ct.fecha_termino ? `, <b>vence el ${fecha(ct.fecha_termino)}</b>` : ""}.
+          La renovación rige desde el ${rige}.</p></div>
+      <div class="campo" style="grid-column:span 2;gap:8px"><span>Qué se acuerda *</span>
+        ${ct.tipo === "plazo_fijo" ? opcion("plazo", "Se renueva por un nuevo plazo") : ""}
+        ${opcion("indefinido", "Pasa a indefinido")}</div>
+      ${modo === "plazo" && ct.tipo === "plazo_fijo" ? `
+      <label class="campo" style="grid-column:span 2"><span>Hasta cuándo se renueva *</span>
+        <input type="date" id="x-hasta" value="${esc(k.fecha_termino || "")}"${
+          ct.fecha_termino ? ` min="${esc(sumarUnDia(ct.fecha_termino))}"` : ""}>
+        <small style="color:var(--texto-3);font-size:.75rem">Contando desde el inicio, el plazo fijo
+          no puede pasar de un año. La segunda renovación deja el contrato indefinido por ley.</small></label>` : ""}
+    </div>
+    ${aviso("ojo", "Esto no cambia la fecha en el sistema todavía. ",
+      "El anexo es el papel. Cuando esté firmado, en el documento mismo hay un botón para "
+      + "llevarlo al contrato, y recién ahí la ficha muestra la nueva fecha y el panel deja "
+      + "de avisar el vencimiento.")}`;
+}
+const sumarUnDia = (iso) => {
+  const [a, m, d] = iso.slice(0, 10).split("-").map(Number);
+  return new Date(Date.UTC(a, m - 1, d + 1)).toISOString().slice(0, 10);
+};
+
 /* El estilo de las áreas de texto del formulario. Es el mismo que ya usaba la
    cláusula a mano del anexo; se saca a una constante porque acá hay tres. */
 const ESTILO_AREA = "width:100%;padding:9px 11px;border:1px solid var(--borde);"
@@ -4430,7 +4483,7 @@ async function pintarDocumentos() {
           <input id="d-c-${f.k}" type="${f.tipo || "text"}"
                  value="${esc(DOCS.campos[f.k] ?? "")}"></label>`).join("") : ""}
       </div>
-      ${anexo ? bloqueAnexo(c) : ""}
+      ${anexo ? (p.codigo === RENOVACION ? bloqueRenovacion() : bloqueAnexo(c)) : ""}
       ${fini ? bloqueFiniquito(c) : ""}
       ${p && p.codigo === "anexo_contrato" && !p.cambia_contrato ? aviso("ojo",
         "El anexo todavía no pregunta qué cambia. ",
@@ -4512,6 +4565,10 @@ async function pintarDocumentos() {
   const atar = (sel, llave) => { const el = $(sel); if (el) el.oninput = e => {
     DOCS.cambios[llave] = e.target.value; DOCS.previa = null; }; };
   atar("#x-rige", "rige_desde");
+  atar("#x-hasta", "fecha_termino");
+  for (const r of document.querySelectorAll('input[name="x-renov"]')) {
+    r.onchange = () => { DOCS.cambios.renovacion = r.value; DOCS.previa = null; pintarDocumentos(); };
+  }
   atar("#x-sueldo", "sueldo_base");
   atar("#x-turno", "turno");
   atar("#x-otra", "otra_glosa");
@@ -6018,6 +6075,13 @@ function listaFaltantes(campos) {
  */
 function camposAnexo() {
   const k = DOCS.cambios, m = DOCS.cambia;
+  if (DOCS.plantilla === RENOVACION) {
+    const ct = DOCS.contrato;
+    const modo = ct && ct.tipo !== "plazo_fijo" ? "indefinido" : (k.renovacion || "plazo");
+    if (modo === "plazo" && !k.fecha_termino) throw new Error("Elija hasta cuándo se renueva el contrato.");
+    return { renovacion: modo, rige_desde: k.rige_desde,
+             ...(modo === "plazo" ? { fecha_termino: k.fecha_termino } : {}) };
+  }
   const campos = { rige_desde: k.rige_desde };
   const pedir_ = (llave, valor, falta) => {
     if (!String(valor ?? "").trim()) throw new Error(falta);
