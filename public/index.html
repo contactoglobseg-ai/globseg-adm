@@ -3916,9 +3916,14 @@ function formCuenta(c, modulos, roles) {
   </form>`;
 }
 
-async function pintarUsuarios() {
-  $("#app").innerHTML = `<p class="cargando">Cargando…</p>`;
-  USR = await pedir("/usuarios");
+async function pintarUsuarios(soloFiltrar = false) {
+  // Al escribir en «Buscar» se filtra lo que ya está cargado: antes cada letra
+  // ponía la pantalla en «Cargando…» y volvía a pedir todo al servidor, así
+  // que la página se vaciaba mientras se escribía.
+  if (!(soloFiltrar && USR)) {
+    $("#app").innerHTML = `<p class="cargando">Cargando…</p>`;
+    USR = await pedir("/usuarios");
+  }
   const { cuentas, roles, modulos, guardias, permisos_en_la_base, archivo_migracion } = USR;
 
   const bloqueadas = [...cuentas.filter(c => c.activo && c.bloqueada),
@@ -4084,11 +4089,18 @@ function conectarUsuarios() {
   if (buscador) {
     buscador.oninput = ev => {
       buscarGuardia = ev.target.value;
-      const donde = ev.target.selectionStart;
-      pintarUsuarios().then(() => {
-        const nuevo = $("#buscar-guardia");
-        if (nuevo) { nuevo.focus(); nuevo.setSelectionRange(donde, donde); }
-      });
+      clearTimeout(buscador._t);
+      // Se espera a que deje de escribir, y se repinta con lo ya cargado.
+      buscador._t = setTimeout(() => {
+        const viejo = $("#buscar-guardia");
+        const donde = viejo ? viejo.selectionStart : buscarGuardia.length;
+        const y = window.scrollY;
+        pintarUsuarios(true).then(() => {
+          window.scrollTo(0, y);
+          const nuevo = $("#buscar-guardia");
+          if (nuevo) { nuevo.focus(); nuevo.setSelectionRange(donde, donde); }
+        });
+      }, 200);
     };
   }
 
