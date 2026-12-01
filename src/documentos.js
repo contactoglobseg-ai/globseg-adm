@@ -24,7 +24,8 @@
  */
 
 import { buscar, primero, insertar, actualizar, anotar } from './datos.js';
-import { hoyISO, esFecha, sumarMeses } from './fechas.js';
+import { hoyISO, esFecha, sumarMeses, sumarDias } from './fechas.js';
+import { mesesEntre } from './feriados.js';
 import { armar, faltantes, explicarFaltantes, hash,
          datosLaborales, datosArriendo, datosAnexo, datosFiniquito,
          CAUSALES_SIN_FINIQUITO } from './plantillas.js';
@@ -196,7 +197,81 @@ export const CAMBIOS_ANEXO = {
   cargo: 'cargo',
   sueldo_base: 'sueldo base',
   turno: 'turno',
+  tipo: 'duración del contrato',
+  fecha_termino: 'fecha de término',
 };
+
+/**
+ * La plantilla del anexo que renueva un contrato a plazo fijo.
+ *
+ * Es un anexo como el otro —se arma con lo que cambia, se firma, y después se
+ * lleva al contrato con el mismo botón— pero lo único que cambia es la
+ * duración: un nuevo plazo, o que pasa a indefinido. Va aparte y no como una
+ * casilla más del anexo de condiciones porque es el papel que más se repite
+ * con los guardias a plazo fijo, y porque la ley le pone reglas propias.
+ */
+export const PLANTILLA_RENOVACION = 'anexo_renovacion';
+
+/**
+ * Comprueba la renovación contra el contrato.
+ *
+ * Lo que hace cumplir, todo del art. 159 N°4 del Código del Trabajo:
+ *  · Solo se renueva lo que tiene plazo. Un indefinido no se renueva.
+ *  · El plazo fijo no pasa de un año contado desde el inicio, que es la misma
+ *    regla con que se revisa el contrato en la ficha.
+ *  · **La segunda renovación lo convierte en indefinido por ley.** Si en el
+ *    sistema ya hay una renovación a plazo de este contrato, no deja hacer
+ *    otra a plazo: el papel diría una fecha de término que no vale.
+ *
+ * Rige el día siguiente al vencimiento de hoy: así no queda un día sin
+ * contrato entre uno y otro.
+ */
+async function revisarRenovacion(env, contrato, campos) {
+  const modo = campos.renovacion === 'indefinido' ? 'indefinido' : 'plazo';
+  if (contrato.tipo === 'indefinido') {
+    return { error: 'Este contrato ya es indefinido: no tiene plazo que renovar.', status: 409 };
+  }
+  if (modo === 'plazo' && contrato.tipo !== 'plazo_fijo') {
+    return { error: 'Un contrato por obra termina con la obra y no se renueva por fecha. '
+                    + 'Lo que sí se puede es pasarlo a indefinido.', status: 409 };
+  }
+  const rige = contrato.fecha_termino ? sumarDias(contrato.fecha_termino, 1)
+    : (esFecha(campos.rige_desde) ? campos.rige_desde : hoyISO());
+  const avisos = [];
+  if (contrato.fecha_termino && contrato.fecha_termino < hoyISO()) {
+    avisos.push(`El plazo de este contrato venció el ${contrato.fecha_termino}. Si la persona `
+      + 'siguió trabajando después de esa fecha, por ley el contrato ya es indefinido '
+      + '(art. 159 N°4) y lo que corresponde es «Pasa a indefinido».');
+  }
+
+  if (modo === 'indefinido') {
+    return { cambios: { rige_desde: rige, tipo: 'indefinido', fecha_termino: null },
+             rige, nueva: null, aviso: avisos.join(' ') || null };
+  }
+
+  const hasta = esFecha(campos.fecha_termino) ? campos.fecha_termino : null;
+  if (!hasta) return { error: 'Falta hasta cuándo se renueva el contrato.', status: 400 };
+  if (contrato.fecha_termino && hasta <= contrato.fecha_termino) {
+    return { error: `La nueva fecha de término tiene que ser posterior al ${contrato.fecha_termino}, `
+                    + 'que es cuando vence hoy.', status: 400 };
+  }
+  if (mesesEntre(contrato.fecha_inicio, hasta) > 12) {
+    return { error: `Con esa fecha el plazo fijo pasaría de un año desde el inicio `
+                    + `(${contrato.fecha_inicio}), y la ley no lo permite (art. 159 N°4). `
+                    + 'Elija una fecha anterior o páselo a indefinido.', status: 400 };
+  }
+  const previas = await buscar(env, 'documentos_generados?select=id,datos'
+    + `&plantilla=eq.${PLANTILLA_RENOVACION}&contrato_id=eq.${contrato.id}&estado=neq.anulado`);
+  if (previas.some((d) => d.datos?.cambios && d.datos.cambios.tipo !== 'indefinido')) {
+    return { error: 'Este contrato ya se renovó una vez a plazo. Una segunda renovación lo '
+                    + 'convierte en indefinido por ley (art. 159 N°4): marque «Pasa a indefinido».',
+             status: 409 };
+  }
+  avisos.push('Revise que este contrato no se haya renovado antes en papel, fuera del sistema: '
+    + 'si ya tuvo una renovación, esta lo deja indefinido por ley.');
+  return { cambios: { rige_desde: rige, fecha_termino: hasta }, rige, nueva: null,
+           aviso: avisos.join(' ') };
+}
 
 /**
  * Comprueba lo que la oficina dice que cambia, contra lo que el contrato dice
@@ -208,7 +283,7 @@ export const CAMBIOS_ANEXO = {
  * papel inútil: es un papel que parece decir algo y no dice nada, y dentro de
  * dos años nadie va a saber qué se acordó ese día.
  */
-async function revisarCambios(env, contrato, campos) {
+async function revisarCambios(env, contrato, campos, renovacion = false) {
   if (!contrato) {
     return { error: 'Un anexo modifica un contrato, y esta persona no tiene ninguno '
                     + 'cargado. Cárguelo primero en Personas → Fichas.', status: 409 };
@@ -217,6 +292,7 @@ async function revisarCambios(env, contrato, campos) {
     return { error: 'Ese contrato ya no está vigente: no se modifica con un anexo. '
                     + 'Lo que corresponde es cargar un contrato nuevo.', status: 409 };
   }
+  if (renovacion) return revisarRenovacion(env, contrato, campos);
 
   const rige = esFecha(campos.rige_desde) ? campos.rige_desde : null;
   if (!rige) {
@@ -584,7 +660,8 @@ export async function generar(env, quien, cuerpo,
     // con la fecha de inicio del contrato en vez de la del cambio, así que el
     // de un traslado salía afirmando un reajuste de sueldo que no existió.
     if (p.cambia_contrato) {
-      const r = await revisarCambios(env, contrato, cuerpo.campos || {});
+      const r = await revisarCambios(env, contrato, cuerpo.campos || {},
+        p.codigo === PLANTILLA_RENOVACION);
       if (r.error) return r;
       cambios = r.cambios;
       avisoCambio = r.aviso;

@@ -260,6 +260,7 @@ export const CAMPOS = {
   rige_desde:        ['documento', 'Desde cuándo rige el cambio'],
   instalacion_nueva: ['documento', 'Instalación nueva'],
   turno:             ['documento', 'Turno nuevo'],
+  termino_nuevo:     ['documento', 'Hasta cuándo se renueva'],
 
   // El finiquito: la causal y la fecha vienen del formulario, los montos del
   // cálculo. `forma_pago` apunta a la ficha porque el caso normal es la
@@ -543,6 +544,16 @@ export function datosAnexo({ contrato, anterior, nueva, cambios, rigeDesde }) {
     d.cambia_turno = true;
     d.turno = cambios.turno;
     d.turno_anterior = contrato?.turno || null;
+  }
+
+  // La renovación: el plazo que vencía, y el nuevo o que pasa a indefinido.
+  if ('fecha_termino' in cambios || 'tipo' in cambios) {
+    d.termino_anterior = fechaLarga(contrato?.fecha_termino) || null;
+    if (cambios.tipo === 'indefinido') d.pasa_indefinido = true;
+    else {
+      d.renueva_plazo = true;
+      d.termino_nuevo = fechaLarga(cambios.fecha_termino);
+    }
   }
 
   // La cláusula que escribe la oficina. Existe porque lo que se modifica no
