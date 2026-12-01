@@ -244,9 +244,24 @@ async function revisarRenovacion(env, contrato, campos) {
       + '(art. 159 N°4) y lo que corresponde es «Pasa a indefinido».');
   }
 
+  // Si además cambia de lugar de trabajo, va en el mismo anexo: viene marcada
+  // la de hoy, y solo si se elige otra el anexo suma la cláusula del traslado.
+  let nueva = null;
+  const extra = {};
+  const idInst = entero(campos.instalacion_id);
+  if (idInst && idInst !== contrato.instalacion_id) {
+    nueva = await primero(env, `instalaciones?select=*&id=eq.${idInst}`);
+    if (!nueva) return { error: 'Esa instalación no está en el catálogo', status: 404 };
+    extra.instalacion_id = idInst;
+    if (!nueva.direccion) {
+      avisos.push(`${nueva.nombre} no tiene calle y número cargados, así que el anexo `
+        + 'nombra el lugar con la comuna y la región. Se completa en Instalaciones.');
+    }
+  }
+
   if (modo === 'indefinido') {
-    return { cambios: { rige_desde: rige, tipo: 'indefinido', fecha_termino: null },
-             rige, nueva: null, aviso: avisos.join(' ') || null };
+    return { cambios: { rige_desde: rige, tipo: 'indefinido', fecha_termino: null, ...extra },
+             rige, nueva, aviso: avisos.join(' ') || null };
   }
 
   const hasta = esFecha(campos.fecha_termino) ? campos.fecha_termino : null;
@@ -269,7 +284,7 @@ async function revisarRenovacion(env, contrato, campos) {
   }
   avisos.push('Revise que este contrato no se haya renovado antes en papel, fuera del sistema: '
     + 'si ya tuvo una renovación, esta lo deja indefinido por ley.');
-  return { cambios: { rige_desde: rige, fecha_termino: hasta }, rige, nueva: null,
+  return { cambios: { rige_desde: rige, fecha_termino: hasta, ...extra }, rige, nueva,
            aviso: avisos.join(' ') };
 }
 
@@ -607,6 +622,8 @@ export async function generar(env, quien, cuerpo,
   // explicarse solo el año que viene, sin volver a calcular nada.
   let finiquito = null;
   let avisoFiniquito = null;
+  // La instalación elegida al generar un contrato, si no es la del contrato.
+  let cambioLugar = null;
 
   if (p.clase === 'laboral') {
     trabajador = await primero(env,
@@ -651,7 +668,21 @@ export async function generar(env, quien, cuerpo,
       ? await primero(env, `instalaciones?select=*&id=eq.${contrato.instalacion_id}`)
       : null;
 
-    datos = datosLaborales({ trabajador, contrato, instalacion, empresa, hoy });
+    // El contrato de trabajo deja elegir en qué instalación va a trabajar. Si
+    // es otra que la cargada, el papel dice la elegida y, al generarlo, el
+    // contrato de la ficha pasa a esa: que el papel firmado y el sistema digan
+    // lo mismo. Por eso solo vale para el contrato, no para el anexo, que tiene
+    // su propio camino para cambiar de lugar.
+    let lugar = instalacion;
+    if (!p.cambia_contrato && p.tipo_documento === 'contrato' && contrato
+        && entero(cuerpo.instalacion_id) && entero(cuerpo.instalacion_id) !== contrato.instalacion_id) {
+      lugar = await primero(env, `instalaciones?select=*&id=eq.${entero(cuerpo.instalacion_id)}`);
+      if (!lugar) return { error: 'Esa instalación no está en el catálogo', status: 404 };
+      cambioLugar = { antes: instalacion?.nombre || 'sin asignar', despues: lugar.nombre,
+                      instalacion_id: lugar.id };
+    }
+
+    datos = datosLaborales({ trabajador, contrato, instalacion: lugar, empresa, hoy });
 
     // Un anexo no se arma con lo que el contrato dice hoy: se arma con lo que
     // cambia. Por eso acá se reemplazan el cargo, el sueldo y el lugar de
@@ -742,6 +773,9 @@ export async function generar(env, quien, cuerpo,
     // El desglose, para que la pantalla muestre los mismos números que el
     // texto sin volver a sumarlos por su cuenta.
     finiquito: finiquito || null,
+    // La instalación que se eligió y que no es la del contrato: la pantalla
+    // avisa que, al generarlo, la ficha también cambia.
+    cambio_instalacion: cambioLugar ? { antes: cambioLugar.antes, despues: cambioLugar.despues } : null,
   };
   if (!guardar) return { vista_previa: armado };
 
@@ -752,6 +786,15 @@ export async function generar(env, quien, cuerpo,
     return { error: `El documento tiene ${faltan} ${faltan === 1 ? 'campo' : 'campos'} `
                     + 'sin completar. Complete la ficha o el contrato y vuelva a generarlo.',
              status: 409, vista_previa: armado };
+  }
+
+  // Primero el contrato y después el papel: si la ficha no acepta el cambio,
+  // no queda un contrato generado que dice una instalación y una ficha que
+  // dice otra. Pasa por la misma puerta que «Corregir» en la ficha: queda en
+  // la bitácora y la persona también pasa a esa instalación.
+  if (cambioLugar) {
+    const r = await editarContrato(env, quien, contrato.id, { instalacion_id: cambioLugar.instalacion_id });
+    if (r.error) return { error: r.error, status: r.status || 409, vista_previa: armado };
   }
 
   const numero = await siguienteNumero(env);
