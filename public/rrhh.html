@@ -4020,6 +4020,9 @@ const DOCS = {
   plantilla: "",
   trabajador: "",
   bloque: "",
+  /* La instalación elegida para el contrato de trabajo, si no es la del
+     contrato cargado. Vacía = la del contrato. */
+  instalacion: "",
   campos: {},
   previa: null,
   abierto: null,
@@ -4226,11 +4229,37 @@ function bloqueRenovacion() {
           ct.fecha_termino ? ` min="${esc(sumarUnDia(ct.fecha_termino))}"` : ""}>
         <small style="color:var(--texto-3);font-size:.75rem">Contando desde el inicio, el plazo fijo
           no puede pasar de un año. La segunda renovación deja el contrato indefinido por ley.</small></label>` : ""}
+      ${opcionesInstalacion("x-renov-inst", k.renov_instalacion || ct.instalacion_id, ct.instalacion_id,
+        "Dónde va a trabajar",
+        "Viene marcada la de hoy. Si elige otra, el anexo agrega el cambio de lugar de trabajo "
+        + "desde la misma fecha, y se lleva al contrato junto con la renovación.")}
     </div>
     ${aviso("ojo", "Esto no cambia la fecha en el sistema todavía. ",
       "El anexo es el papel. Cuando esté firmado, en el documento mismo hay un botón para "
       + "llevarlo al contrato, y recién ahí la ficha muestra la nueva fecha y el panel deja "
       + "de avisar el vencimiento.")}`;
+}
+/* Un desplegable de instalaciones con la del contrato marcada como «hoy».
+   Sirve al contrato de trabajo y al anexo de renovación. */
+function opcionesInstalacion(id, elegida, deHoy, rotulo, ayuda) {
+  const inst = (DOCS.catalogos?.instalaciones || []);
+  return `<label class="campo" style="grid-column:span 2"><span>${esc(rotulo)}</span>
+    <select id="${id}">
+      ${deHoy ? "" : `<option value="">Sin asignar en el contrato — elija una…</option>`}
+      ${inst.map(i => `<option value="${i.id}"${String(i.id) === String(elegida || "") ? " selected" : ""}>${
+        esc(i.nombre)}${i.id === deHoy ? " (la del contrato)" : ""}</option>`).join("")}
+    </select>
+    <small style="color:var(--texto-3);font-size:.75rem">${esc(ayuda)}</small></label>`;
+}
+function selectorInstalacion() {
+  if (DOCS.plantilla !== "contrato_trabajo" || !DOCS.trabajador || !DOCS.contrato) return "";
+  const deHoy = DOCS.contrato.instalacion_id;
+  const elegida = DOCS.instalacion || deHoy;
+  const otra = DOCS.instalacion && Number(DOCS.instalacion) !== deHoy;
+  const nombre = (DOCS.catalogos?.instalaciones || []).find(i => String(i.id) === String(DOCS.instalacion))?.nombre;
+  return opcionesInstalacion("d-instalacion", elegida, deHoy, "Instalación donde va a trabajar",
+    otra ? `Al generar el contrato, la ficha también pasa a ${nombre || "esa instalación"}.`
+         : "Viene marcada la del contrato cargado en la ficha. Si elige otra, la ficha también se actualiza al generar.");
 }
 const sumarUnDia = (iso) => {
   const [a, m, d] = iso.slice(0, 10).split("-").map(Number);
@@ -4409,6 +4438,9 @@ async function pintarDocumentos() {
 
   const anexo = !!(p && laboral && p.cambia_contrato);
   const fini = !!(p && laboral && p.usa_finiquito);
+  // El contrato de trabajo también necesita el contrato cargado: de ahí sale
+  // la instalación que viene marcada en «Dónde va a trabajar».
+  const esContrato = !!(p && laboral && p.codigo === "contrato_trabajo");
   /* La fecha se propone en el estado y no solo en el `value` del campo: si se
      dejara solo ahí, quien no la toca mandaría una fecha vacía y el servidor
      rechazaría un formulario que en pantalla se veía completo. */
@@ -4416,7 +4448,7 @@ async function pintarDocumentos() {
   if (!DOCS.trabajador) {
     DOCS.contrato = null;
     DOCS.contratoDe = null;
-  } else if ((anexo || fini) && DOCS.contratoDe !== `${DOCS.trabajador}:${fini ? "f" : "a"}`) {
+  } else if ((anexo || fini || esContrato) && DOCS.contratoDe !== `${DOCS.trabajador}:${fini ? "f" : "a"}`) {
     /* El finiquito pide `cualquiera=1`: casi siempre el término ya se
        registró, así que el contrato está cerrado y el vigente no existe. El
        anexo no, que un anexo no modifica un contrato cerrado. */
@@ -4476,7 +4508,8 @@ async function pintarDocumentos() {
           <select id="d-bloque">
             ${bloques.map(b => `<option value="${esc(b.codigo)}"
               ${b.codigo === DOCS.bloque ? " selected" : ""}>${esc(b.rotulo)}</option>`).join("")}
-          </select></label>` : ""}
+          </select></label>
+        ${selectorInstalacion(c)}` : ""}
         ${p && !laboral ? CAMPOS_ARRIENDO.map(f => `
         <label class="campo"${f.ancho ? ` style="grid-column:span ${f.ancho}"` : ""}>
           <span>${esc(f.r)}</span>
@@ -4542,7 +4575,10 @@ async function pintarDocumentos() {
       // El anexo y el finiquito sí repintan: hay que ir a buscar el contrato
       // de esta persona y mostrar qué dice. El contrato de trabajo y el
       // arriendo no necesitan nada.
-      if (anexo || fini) {
+      // La instalación elegida era para la persona anterior.
+      DOCS.instalacion = "";
+      DOCS.cambios.renov_instalacion = "";
+      if (anexo || fini || esContrato) {
         DOCS.previa = null;
         // La causal y la fecha propuestas son de la persona anterior.
         DOCS.fin.causal = "";
@@ -4552,6 +4588,12 @@ async function pintarDocumentos() {
     };
   }
   if ($("#d-bloque")) $("#d-bloque").onchange = e => { DOCS.bloque = e.target.value; };
+  if ($("#d-instalacion")) $("#d-instalacion").onchange = e => {
+    DOCS.instalacion = e.target.value; DOCS.previa = null; pintarDocumentos();
+  };
+  if ($("#x-renov-inst")) $("#x-renov-inst").onchange = e => {
+    DOCS.cambios.renov_instalacion = e.target.value; DOCS.previa = null; pintarDocumentos();
+  };
 
   for (const b of document.querySelectorAll("[data-cambia]")) {
     b.onchange = () => {
@@ -6080,7 +6122,9 @@ function camposAnexo() {
     const modo = ct && ct.tipo !== "plazo_fijo" ? "indefinido" : (k.renovacion || "plazo");
     if (modo === "plazo" && !k.fecha_termino) throw new Error("Elija hasta cuándo se renueva el contrato.");
     return { renovacion: modo, rige_desde: k.rige_desde,
-             ...(modo === "plazo" ? { fecha_termino: k.fecha_termino } : {}) };
+             ...(modo === "plazo" ? { fecha_termino: k.fecha_termino } : {}),
+             ...(k.renov_instalacion && Number(k.renov_instalacion) !== ct?.instalacion_id
+               ? { instalacion_id: Number(k.renov_instalacion) } : {}) };
   }
   const campos = { rige_desde: k.rige_desde };
   const pedir_ = (llave, valor, falta) => {
@@ -6147,7 +6191,10 @@ function cuerpoDocumento() {
   if (p && p.clase === "laboral") {
     if (!DOCS.trabajador) throw new Error("Elija a la persona.");
     base.trabajador_id = Number(DOCS.trabajador);
-    if (DOCS.plantilla === "contrato_trabajo") base.bloque = DOCS.bloque;
+    if (DOCS.plantilla === "contrato_trabajo") {
+      base.bloque = DOCS.bloque;
+      if (DOCS.instalacion) base.instalacion_id = Number(DOCS.instalacion);
+    }
     if (p.cambia_contrato) base.campos = camposAnexo();
     if (p.usa_finiquito) base.campos = camposFiniquito();
   } else {
