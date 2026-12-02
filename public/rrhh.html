@@ -128,16 +128,26 @@ const mesPasado = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 };
 const TRANSF = { mes: mesPasado(), instalacion: "", borrador: false, datos: null,
-                 verBancos: false };
+                 verBancos: false, busca: "", orden: "nombre", insts: [] };
 
 const MES_NOMBRE_T = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
                       "septiembre", "octubre", "noviembre", "diciembre"];
 const mesLindoT = m => m ? `${MES_NOMBRE_T[Number(m.slice(5, 7)) - 1]} de ${m.slice(0, 4)}` : "";
+const nombreInstT = id => (TRANSF.insts.find(i => String(i.id) === String(id)) || {}).nombre || "";
+const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+
+/** Una lista de cosas para leer de a una, en vez de una sola línea larga
+ *  separada por puntos: con seis avisos pegados nadie lee el cuarto. */
+function avisoLista(tipo, titulo, items) {
+  return `<div class="aviso aviso--${tipo}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v5"/><circle cx="12" cy="16.5" r="1.1" fill="currentColor" stroke="none"/><path d="M10.3 3.9 2.6 17.4A2 2 0 0 0 4.3 20.4h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+    <div><b>${esc(titulo)}</b><ul class="tr-lista">${items.map(i => `<li>${i}</li>`).join("")}</ul></div></div>`;
+}
 
 async function pintarTransferencias() {
   $("#app").innerHTML = `<p class="cargando">Cargando…</p>`;
   const cat = await catalogosRrhh().catch(() => ({ instalaciones: [] }));
-  const insts = cat.instalaciones || [];
+  const insts = TRANSF.insts = cat.instalaciones || [];
 
   const q = new URLSearchParams({ mes: TRANSF.mes });
   if (TRANSF.instalacion) q.set("instalacion", TRANSF.instalacion);
@@ -148,19 +158,45 @@ async function pintarTransferencias() {
   catch (e) { fallo = e.message; }
   TRANSF.datos = d;
 
+  const filas = d?.filas || [];
+  const omitidos = d?.omitidos || [];
+  const avisos = d?.avisos || [];
+  const sinCodigo = filas.filter(f => f._sin_codigo).length;
+  const enBorrador = filas.filter(f => f._estado && f._estado !== "cerrado").length;
+
+  // Lo que hay que mirar antes de subir el archivo, de lo más grave a lo menos.
+  const revisar = [
+    ...(enBorrador ? [`<b>${plural(enBorrador, "pago sale", "pagos salen")} de liquidaciones en
+      borrador.</b> Su monto todavía puede cambiar; una transferencia no se deshace.`] : []),
+    ...avisos.map(a => esc(a)),
+  ];
+
+  // Quien queda fuera, con el botón a la ficha donde se arregla. El borrador
+  // no se arregla en la ficha sino cerrando el mes, y eso se dice.
+  const fuera = omitidos.map(o => `${esc(o.quien)}: ${esc(o.motivo)}${
+    o.trabajador_id && o.tipo === "ficha"
+      ? ` <button class="bt bt--fino bt--chico" type="button" data-tr-ficha="${o.trabajador_id}">Ver ficha</button>`
+      : ""}`);
+  const soloBorradores = omitidos.length && omitidos.every(o => o.tipo === "borrador");
+
+  // Por banco: es lo que se mira al autorizar en el banco, que muestra los
+  // totales por banco destino antes de pedir la clave.
+  const porBanco = {};
+  for (const f of filas) {
+    const k = f._banco || "Sin banco";
+    (porBanco[k] ||= { pagos: 0, monto: 0, mismo: f._mismo_banco }).pagos++;
+    porBanco[k].monto += f.monto;
+  }
+  const bancosOrden = Object.entries(porBanco).sort((a, b) => b[1].monto - a[1].monto);
+
   $("#app").innerHTML = `
     ${fallo ? aviso("ojo", "No se pudo armar la nómina", fallo) : ""}
-    ${d?.avisos?.length ? aviso("ojo",
-      d.avisos.length === 1 ? "Revise esto antes de subirla"
-                            : `Revise estas ${d.avisos.length} cosas antes de subirla`,
-      d.avisos.join(" · ")) : ""}
 
     <section class="caja">
-      <div class="caja__tit"><h2>Transferencias masivas</h2>
-        <span class="nota">${d ? `${d.filas.length} ${d.filas.length === 1 ? "pago" : "pagos"} ·
-          ${clp(d.total)}` : ""}</span>
-        <button class="bt bt--fino bt--chico" type="button" id="tr-excel"
-          ${d?.filas?.length ? "" : "disabled"}>Descargar la nómina</button></div>
+      <div class="caja__tit"><h2>Transferencias masivas · ${esc(mesLindoT(TRANSF.mes))}</h2>
+        <button class="bt bt--chico" type="button" id="tr-excel" style="margin-left:auto"
+          ${filas.length ? "" : "disabled"}>Descargar la nómina${filas.length
+            ? ` (${plural(filas.length, "pago", "pagos")})` : ""}</button></div>
       <div class="rejilla">
         <label class="campo"><span>Mes</span>
           <input type="month" id="tr-mes" value="${esc(TRANSF.mes)}"></label>
@@ -175,51 +211,153 @@ async function pintarTransferencias() {
             <option value="si"${TRANSF.borrador ? " selected" : ""}>También los borradores</option>
           </select></label>
       </div>
-      <p class="sub" style="padding:0 16px 12px">Se paga desde la cuenta
-        ${d?.cuenta_origen ? `<b>${esc(d.cuenta_origen)}</b>` : "«que todavía no está escrita»"}
-        ${d?.banco_origen ? `de ${esc(d.banco_origen)}` : ""}. Se cambia en
+      <p class="sub" style="padding:0 16px 14px;margin:0">Se paga desde la cuenta
+        ${d?.cuenta_origen ? `<b style="display:inline">${esc(d.cuenta_origen)}</b>` : "«que todavía no está escrita»"}
+        ${d?.banco_origen ? `de ${esc(d.banco_origen)}` : ""}; se cambia en
         Documentos → Datos de la empresa. El monto de cada persona es el líquido de su
         liquidación del mes: para corregirlo hay que corregir la liquidación, en el panel,
         en Estados de pago.</p>
-
-      ${d?.filas?.length ? `<div class="desliza"><table style="min-width:900px"><thead><tr>
-        <th>Persona</th><th>RUT</th><th>Banco</th><th class="num">Código</th>
-        <th class="num">Cuenta</th><th class="num">Monto</th></tr></thead><tbody>
-        ${d.filas.map(f => `<tr>
-          <td><b>${esc(f.nombre)}</b></td>
-          <td class="nowrap num">${esc(f._rut || f.rut)}</td>
-          <td>${esc(f._banco || "—")}${f._cuenta_tipo
-            ? `<span class="sub">${esc(f._cuenta_tipo)}</span>` : ""}</td>
-          <td class="num">${f.banco_destino
-            ? esc(f.banco_destino)
-            : `<span class="sello e-rechazada">sin código</span>`}</td>
-          <td class="nowrap num">${esc(f.cuenta_destino)}</td>
-          <td class="num"><b>${clp(f.monto)}</b></td></tr>`).join("")}
-        </tbody><tfoot><tr><td colspan="5"><b>Total</b></td>
-          <td class="num"><b>${clp(d.total)}</b></td></tr></tfoot></table></div>`
-        : (d ? `<p class="vacio">No hay nada que pagar en ${esc(mesLindoT(TRANSF.mes))}.
-            ${TRANSF.borrador ? "" : "Si el mes está calculado pero sin cerrar, cámbielo en «Qué incluir»."}
-          </p>` : "")}
-
-      ${d?.omitidos?.length ? aviso("ojo",
-        `${d.omitidos.length} ${d.omitidos.length === 1 ? "persona queda" : "personas quedan"} fuera de la nómina`,
-        d.omitidos.map(o => `${o.quien}: ${o.motivo}`).join(" · ")) : ""}
     </section>
+
+    ${d ? `<dl class="resumen">
+      <div class="ficha ficha--plata"><dt>Total a transferir</dt>
+        <dd class="num">${clp(d.total)}</dd>
+        <small>${plural(filas.length, "pago", "pagos")}${filas.length
+          ? ` · promedio ${clp(Math.round(d.total / filas.length))}` : ""}</small></div>
+      <div class="ficha ${omitidos.length ? "ficha--ojo" : ""}"><dt>Quedan fuera</dt>
+        <dd class="num">${omitidos.length}</dd>
+        <small>${omitidos.length ? "No cobran con esta nómina: ver abajo" : "Nadie queda sin pago"}</small></div>
+      <div class="ficha ${revisar.length ? "ficha--ojo" : ""}"><dt>Por revisar</dt>
+        <dd class="num">${revisar.length}</dd>
+        <small>${revisar.length ? "Antes de subirla al banco" : "Lista para subir"}</small></div>
+      <div class="ficha ${sinCodigo ? "ficha--ojo" : ""}"><dt>Bancos distintos</dt>
+        <dd class="num">${bancosOrden.length}</dd>
+        <small>${sinCodigo ? `${plural(sinCodigo, "pago va", "pagos van")} sin código de banco`
+          : "Todos con su código"}</small></div>
+    </dl>` : ""}
+
+    ${revisar.length ? avisoLista("ojo",
+      revisar.length === 1 ? "Revise esto antes de subirla" : `Revise estas ${revisar.length} cosas antes de subirla`,
+      revisar) : ""}
+
+    ${omitidos.length ? avisoLista("ojo",
+      `${plural(omitidos.length, "persona queda", "personas quedan")} fuera de la nómina`,
+      soloBorradores && !TRANSF.borrador
+        ? [...fuera, "Si el mes está calculado, ciérrelo en Sueldos o cámbielo en «Qué incluir»."]
+        : fuera) : ""}
+
+    ${filas.length ? `<section class="caja">
+      <div class="caja__tit"><h2>Pagos</h2>
+        <input type="search" id="tr-busca" class="tr-busca" placeholder="Buscar nombre, RUT o banco"
+          value="${esc(TRANSF.busca)}" aria-label="Buscar en los pagos">
+        <select id="tr-orden" class="tr-orden" aria-label="Ordenar">
+          <option value="nombre"${TRANSF.orden === "nombre" ? " selected" : ""}>Por nombre</option>
+          <option value="monto"${TRANSF.orden === "monto" ? " selected" : ""}>Monto mayor primero</option>
+          <option value="banco"${TRANSF.orden === "banco" ? " selected" : ""}>Por banco</option>
+          ${TRANSF.instalacion ? "" : `<option value="inst"${TRANSF.orden === "inst" ? " selected" : ""}>Por instalación</option>`}
+          <option value="revisar"${TRANSF.orden === "revisar" ? " selected" : ""}>Lo por revisar primero</option>
+        </select></div>
+      <div id="tr-tabla"></div>
+      <p class="sub" style="padding:8px 16px 12px;margin:0">El buscador ordena y filtra solo la
+        pantalla: la nómina descargada lleva siempre todos los pagos.</p>
+    </section>
+
+    <details class="caja plegable" id="tr-porbanco"><summary class="caja__tit"><h2>Por banco destino</h2>
+      <span class="nota">${plural(bancosOrden.length, "banco", "bancos")}</span></summary>
+      <div class="desliza"><table style="min-width:480px"><thead><tr>
+        <th>Banco</th><th class="num">Pagos</th><th class="num">Monto</th><th class="num">% del total</th>
+        </tr></thead><tbody>
+        ${bancosOrden.map(([b, v]) => `<tr><td>${esc(b)}${v.mismo
+          ? `<span class="sub">mismo banco con que se paga</span>` : ""}</td>
+          <td class="num">${v.pagos}</td><td class="num">${clp(v.monto)}</td>
+          <td class="num">${d.total ? Math.round(v.monto * 1000 / d.total) / 10 : 0}%</td></tr>`).join("")}
+        </tbody></table></div></details>`
+      : (d ? `<section class="caja"><p class="vacio">No hay nada que pagar en ${esc(mesLindoT(TRANSF.mes))}.
+            ${TRANSF.borrador ? "" : "Si el mes está calculado pero sin cerrar, cámbielo en «Qué incluir»."}
+          </p></section>` : "")}
 
     <details class="detalle"${TRANSF.verBancos ? " open" : ""}><summary>Los códigos de banco</summary>
       <div id="tr-bancos"><p class="cargando">Cargando…</p></div>
     </details>`;
 
   $("#tr-mes").onchange = e => { TRANSF.mes = e.target.value || mesPasado(); pintarTransferencias(); };
-  $("#tr-inst").onchange = e => { TRANSF.instalacion = e.target.value; pintarTransferencias(); };
+  $("#tr-inst").onchange = e => {
+    TRANSF.instalacion = e.target.value;
+    if (TRANSF.instalacion && TRANSF.orden === "inst") TRANSF.orden = "nombre";
+    pintarTransferencias();
+  };
   $("#tr-borrador").onchange = e => { TRANSF.borrador = e.target.value === "si"; pintarTransferencias(); };
-  if (d?.filas?.length) $("#tr-excel").onclick = () => bajarNomina(d);
+  if (filas.length) {
+    $("#tr-excel").onclick = () => bajarNomina(d);
+    // Buscar repinta solo la tabla: repintar la vista entera sacaría el foco
+    // del buscador en cada letra.
+    $("#tr-busca").oninput = e => { TRANSF.busca = e.target.value; pintarTablaPagos(); };
+    $("#tr-orden").onchange = e => { TRANSF.orden = e.target.value; pintarTablaPagos(); };
+    pintarTablaPagos();
+  }
+  $("#app").querySelectorAll("[data-tr-ficha]").forEach(b => {
+    b.onclick = () => { RRHH.verFicha = Number(b.dataset.trFicha); RRHH.editaContrato = null; ir("personal"); };
+  });
   const cajon = $("#app").querySelector("details.detalle");
   cajon.ontoggle = ev => {
     TRANSF.verBancos = ev.target.open;
     if (ev.target.open) pintarBancos();
   };
   if (TRANSF.verBancos) pintarBancos();
+}
+
+/** La tabla de pagos, filtrada y ordenada. Las filas que hay que mirar llevan
+ *  una raya ámbar a la izquierda y un sello que dice por qué. */
+function pintarTablaPagos() {
+  const d = TRANSF.datos;
+  const caja = $("#tr-tabla");
+  if (!d || !caja) return;
+  const verInst = !TRANSF.instalacion;
+  const norma = s => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const t = norma(TRANSF.busca.trim());
+  const tDig = t.replace(/[^0-9k]/g, "");
+  const problema = f => (f._estado && f._estado !== "cerrado") || f._sin_codigo || f._por_confirmar;
+
+  let filas = d.filas.filter(f => !t
+    || norma(f.nombre).includes(t) || norma(f._banco).includes(t)
+    || (tDig && norma(f._rut || f.rut).replace(/[^0-9k]/g, "").includes(tDig))
+    || (verInst && norma(nombreInstT(f._instalacion_id)).includes(t)));
+  const porNombre = (a, b) => a.nombre.localeCompare(b.nombre, "es");
+  const orden = {
+    nombre: porNombre,
+    monto: (a, b) => b.monto - a.monto,
+    banco: (a, b) => String(a._banco).localeCompare(String(b._banco), "es") || porNombre(a, b),
+    inst: (a, b) => nombreInstT(a._instalacion_id).localeCompare(nombreInstT(b._instalacion_id), "es") || porNombre(a, b),
+    revisar: (a, b) => (problema(b) - problema(a)) || porNombre(a, b),
+  }[TRANSF.orden] || porNombre;
+  filas = [...filas].sort(orden);
+  const suma = filas.reduce((a, f) => a + f.monto, 0);
+
+  if (!filas.length) {
+    caja.innerHTML = `<p class="vacio">Ningún pago calza con «${esc(TRANSF.busca)}».</p>`;
+    return;
+  }
+  caja.innerHTML = `<div class="desliza"><table style="min-width:${verInst ? 1000 : 880}px"><thead><tr>
+    <th>Persona</th>${verInst ? "<th>Instalación</th>" : ""}<th>RUT</th><th>Banco</th>
+    <th class="num">Código</th><th class="num">Cuenta</th><th class="num">Monto</th></tr></thead><tbody>
+    ${filas.map(f => {
+      const borr = f._estado && f._estado !== "cerrado";
+      return `<tr class="${problema(f) ? "fila--revisar" : ""}">
+      <td><b>${esc(f.nombre)}</b>${borr ? `<span class="sello e-borrador">borrador</span>` : ""}</td>
+      ${verInst ? `<td>${esc(nombreInstT(f._instalacion_id) || "—")}</td>` : ""}
+      <td class="nowrap num">${esc(f._rut || f.rut)}</td>
+      <td>${esc(f._banco || "—")}${f._cuenta_tipo ? `<span class="sub">${esc(f._cuenta_tipo)}</span>` : ""}</td>
+      <td class="num">${f._mismo_banco
+        ? `<span class="sub" title="Mismo banco con que se paga: la nómina no lo pide">no aplica</span>`
+        : f.banco_destino
+          ? `${esc(f.banco_destino)}${f._por_confirmar ? `<span class="sello e-solicitar_oc">por confirmar</span>` : ""}`
+          : `<span class="sello e-rechazada">sin código</span>`}</td>
+      <td class="nowrap num">${esc(f.cuenta_destino)}</td>
+      <td class="num"><b>${clp(f.monto)}</b></td></tr>`; }).join("")}
+    </tbody><tfoot><tr><td colspan="${verInst ? 6 : 5}"><b>${filas.length === d.filas.length
+      ? `Total · ${plural(filas.length, "pago", "pagos")}`
+      : `Mostrando ${filas.length} de ${d.filas.length} pagos`}</b></td>
+      <td class="num"><b>${clp(suma)}</b></td></tr></tfoot></table></div>`;
 }
 
 /** El archivo que se sube al banco: una hoja, los trece encabezados tal como

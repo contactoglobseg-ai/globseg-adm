@@ -416,20 +416,26 @@ export async function nomina(env, { mes, instalacion_id, incluir_borrador = fals
 
   for (const r of remuneraciones) {
     const quien = `${r.trabajador} (${r.rut || 's/RUT'})`;
+    // `omitir` lleva además el id para que la pantalla ofrezca abrir la ficha
+    // donde se corrige, y si es un borrador, que no se arregla en la ficha.
+    const omitir = (motivo, tipo = 'ficha') => omitidos.push({
+      quien, motivo, tipo, trabajador_id: r.trabajador_id, nombre: r.trabajador,
+      instalacion_id: r.instalacion_id,
+    });
     if (r.estado !== 'cerrado' && !incluir_borrador) {
-      omitidos.push({ quien, motivo: 'su liquidación todavía está en borrador' });
+      omitir('su liquidación todavía está en borrador', 'borrador');
       continue;
     }
     const monto = Math.round(Number(r.liquido || 0));
     if (monto <= 0) {
-      omitidos.push({ quien, motivo: `el líquido quedó en $${monto.toLocaleString('es-CL')}` });
+      omitir(`el líquido quedó en $${monto.toLocaleString('es-CL')}`, 'monto');
       continue;
     }
     const cuenta = cuentaLimpia(r.cuenta_numero);
-    if (!cuenta) { omitidos.push({ quien, motivo: 'no tiene número de cuenta en su ficha' }); continue; }
-    if (!r.banco) { omitidos.push({ quien, motivo: 'no tiene banco en su ficha' }); continue; }
+    if (!cuenta) { omitir('no tiene número de cuenta en su ficha'); continue; }
+    if (!r.banco) { omitir('no tiene banco en su ficha'); continue; }
     const rut = normalizarRut(r.rut_crudo);
-    if (!rut) { omitidos.push({ quien, motivo: 'no tiene RUT válido en su ficha' }); continue; }
+    if (!rut) { omitir('no tiene RUT válido en su ficha'); continue; }
 
     // El código lo pide la nómina salvo que el banco destino sea el mismo con
     // que se paga. Si no está en la tabla, la fila sale igual con el código en
@@ -466,6 +472,11 @@ export async function nomina(env, { mes, instalacion_id, incluir_borrador = fals
       _rut: r.rut,
       _banco: r.banco,
       _cuenta_tipo: r.cuenta_tipo,
+      _instalacion_id: r.instalacion_id,
+      _estado: r.estado,                 // «borrador» solo si se pidió incluirlos
+      _mismo_banco: mismoBanco,
+      _sin_codigo: !mismoBanco && !b,    // sale con la columna del código vacía
+      _por_confirmar: !mismoBanco && !!b?.por_confirmar,
     });
   }
 
