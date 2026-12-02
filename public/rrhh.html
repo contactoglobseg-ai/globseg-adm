@@ -194,8 +194,10 @@ async function pintarTransferencias() {
 
     <section class="caja">
       <div class="caja__tit"><h2>Transferencias masivas · ${esc(mesLindoT(TRANSF.mes))}</h2>
-        <button class="bt bt--chico" type="button" id="tr-excel" style="margin-left:auto"
-          ${filas.length ? "" : "disabled"}>Descargar la nómina${filas.length
+        <button class="bt bt--fino bt--chico" type="button" id="tr-excel" style="margin-left:auto"
+          ${filas.length ? "" : "disabled"}>Excel</button>
+        <button class="bt bt--chico" type="button" id="tr-txt"
+          ${filas.length ? "" : "disabled"}>Descargar para Santander${filas.length
             ? ` (${plural(filas.length, "pago", "pagos")})` : ""}</button></div>
       <div class="rejilla">
         <label class="campo"><span>Mes</span>
@@ -289,6 +291,7 @@ async function pintarTransferencias() {
   $("#tr-borrador").onchange = e => { TRANSF.borrador = e.target.value === "si"; pintarTransferencias(); };
   if (filas.length) {
     $("#tr-excel").onclick = () => bajarNomina(d);
+    $("#tr-txt").onclick = () => bajarTxtSantander(d);
     // Buscar repinta solo la tabla: repintar la vista entera sacaría el foco
     // del buscador en cada letra.
     $("#tr-busca").oninput = e => { TRANSF.busca = e.target.value; pintarTablaPagos(); };
@@ -358,6 +361,73 @@ function pintarTablaPagos() {
       ? `Total · ${plural(filas.length, "pago", "pagos")}`
       : `Mostrando ${filas.length} de ${d.filas.length} pagos`}</b></td>
       <td class="num"><b>${clp(suma)}</b></td></tr></tfoot></table></div>`;
+}
+
+/* ------------------------------------------------ archivo de texto Santander
+ * «Formato Texto Transferencias Masivas»: una línea de 624 caracteres por pago,
+ * de ancho fijo, sin separadores. Las posiciones salen de la línea de ejemplo
+ * que entregó el banco (02-12-2026):
+ *
+ *   1-15 cuenta origen · 16-18 moneda · 19-40 cuenta destino · 41-43 moneda ·
+ *   44-47 código banco · 48-57 RUT · 58-117 nombre · 118-134 monto ·
+ *   135-234 glosa · 235-334 correo · 335-624 mensaje y glosas de cartola.
+ *
+ * Dos cosas del ejemplo admiten dos lecturas y van en constantes para
+ * cambiarlas en un solo lugar si el banco las rechaza:
+ * - El tramo «00120999999999»: se lee código «0012» (012, con cuatro dígitos)
+ *   y RUT «0999999999» (99.999.999-9 con su dígito verificador).
+ * - El monto «00000000000099900»: se lee $999 con dos decimales implícitos.
+ *   OJO: si fuera sin decimales, cada pago saldría cien veces menor. Se
+ *   comprueba en el portal del banco, que muestra el total antes de autorizar.
+ */
+const SANTANDER_TXT = { largo: 624, banco: 4, rut: 10, decimales: 2 };
+
+/** Sin tildes ni eñes: el archivo es de ancho fijo y una letra de dos bytes
+ *  corre todas las columnas que vienen después. */
+const asciiT = s => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "")
+  .replace(/ñ/g, "n").replace(/Ñ/g, "N").replace(/[^\x20-\x7e]/g, " ");
+const izqT = (v, n) => asciiT(v).slice(0, n).padEnd(n, " ");
+/** Un número que no cabe no se corta: se avisa. Cortar una cuenta es pagarle a otra. */
+function cerosT(v, n, que) {
+  const t = String(v ?? "");
+  if (t.length > n) throw new Error(`${que} «${t}» no cabe en ${n} dígitos`);
+  return t.padStart(n, "0");
+}
+
+function lineasSantander(d) {
+  return d.filas.map(f => {
+    const quien = f.nombre;
+    try {
+      const rut = String(f._rut || "").toUpperCase().replace(/[^0-9K]/g, "");
+      const l =
+        cerosT(f.cuenta_origen, 15, "La cuenta de origen") + "CLP" +
+        cerosT(f.cuenta_destino, 22, "La cuenta") + "CLP" +
+        (f._codigo_banco ? cerosT(f._codigo_banco, SANTANDER_TXT.banco, "El código de banco")
+                         : " ".repeat(SANTANDER_TXT.banco)) +
+        cerosT(rut, SANTANDER_TXT.rut, "El RUT") +
+        izqT(f.nombre, 60) +
+        cerosT(String(Math.round(f.monto)) + "0".repeat(SANTANDER_TXT.decimales), 17, "El monto") +
+        izqT(f.glosa, 100) +
+        izqT(f.correo, 100);
+      return l.padEnd(SANTANDER_TXT.largo, " ");
+    } catch (e) { throw new Error(`${quien}: ${e.message}`); }
+  });
+}
+
+/** El archivo que se sube a Santander, tal cual: una línea por pago, separadas
+ *  con CRLF y sin salto al final, como el ejemplo del banco. */
+function bajarTxtSantander(d) {
+  let lineas;
+  try { lineas = lineasSantander(d); }
+  catch (e) { return recado("No se armó el archivo. " + e.message, "mal"); }
+  if (!d.cuenta_origen) return recado("Falta la cuenta de origen: se escribe en Documentos → Datos de la empresa", "mal");
+  const blob = new Blob([lineas.join("\r\n")], { type: "text/plain" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `transferencias santander ${d.mes}.txt`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  recado(`Archivo de ${plural(lineas.length, "pago", "pagos")} descargado: súbalo en Santander y revise el total antes de autorizar`);
 }
 
 /** El archivo que se sube al banco: una hoja, los trece encabezados tal como

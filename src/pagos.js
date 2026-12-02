@@ -477,6 +477,9 @@ export async function nomina(env, { mes, instalacion_id, incluir_borrador = fals
       _mismo_banco: mismoBanco,
       _sin_codigo: !mismoBanco && !b,    // sale con la columna del código vacía
       _por_confirmar: !mismoBanco && !!b?.por_confirmar,
+      // El código del banco aunque sea el mismo con que se paga: el archivo de
+      // texto de Santander lleva el campo siempre y la planilla lo deja vacío.
+      _codigo_banco: b?.codigo || '',
     });
   }
 
