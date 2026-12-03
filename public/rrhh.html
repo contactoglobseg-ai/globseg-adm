@@ -518,7 +518,7 @@ function pintarTablaPagos() {
   const norma = s => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
   const t = norma(TRANSF.busca.trim());
   const tDig = t.replace(/[^0-9k]/g, "");
-  const problema = f => (f._estado && f._estado !== "cerrado") || f._sin_codigo || f._por_confirmar || f._ajustado || f._cuenta_con_dv;
+  const problema = f => (f._estado && f._estado !== "cerrado") || f._sin_codigo || f._por_confirmar || f._ajustado;
 
   let filas = d.filas.filter(f => !t
     || norma(f.nombre).includes(t) || norma(f._banco).includes(t)
@@ -554,8 +554,8 @@ function pintarTablaPagos() {
         : f.banco_destino
           ? `${esc(f.banco_destino)}${f._por_confirmar ? `<span class="sello e-solicitar_oc">por confirmar</span>` : ""}`
           : `<span class="sello e-rechazada">sin código</span>`}</td>
-      <td class="nowrap num">${esc(f.cuenta_destino)}${f._cuenta_con_dv
-        ? `<span class="sello e-rechazada" title="La CuentaRUT es el RUT sin dígito verificador">revisar cuenta</span>` : ""}</td>
+      <td class="nowrap num">${esc(f.cuenta_destino)}${f._cuenta_ficha
+        ? `<span class="sub" title="CuentaRUT de BancoEstado: la cuenta es el RUT sin dígito verificador">desde el RUT · ficha: ${esc(f._cuenta_ficha)}</span>` : ""}</td>
       <td class="num">${TRANSF.origen === "libro"
         ? `<input type="number" min="0" step="1" inputmode="numeric" class="tr-monto${f._ajustado ? " ajustado" : ""}"
              data-tr-monto="${esc(f._rut)}" value="${f.monto}" aria-label="Monto de ${esc(f.nombre)}"

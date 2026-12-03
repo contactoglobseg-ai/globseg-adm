@@ -416,20 +416,25 @@ async function contextoNomina(env) {
 function filaNomina(ctx, mes, p) {
   const monto = Math.round(Number(p.monto || 0));
   if (monto <= 0) return { motivo: `el líquido quedó en $${monto.toLocaleString('es-CL')}`, tipo: 'monto' };
-  const cuenta = cuentaLimpia(p.cuenta_numero);
-  if (!cuenta) return { motivo: 'no tiene número de cuenta en su ficha', tipo: 'ficha' };
   if (!p.banco) return { motivo: 'no tiene banco en su ficha', tipo: 'ficha' };
   const rut = normalizarRut(p.rut_crudo);
   if (!rut) return { motivo: 'no tiene RUT válido en su ficha', tipo: 'ficha' };
-  // La CuentaRUT es el RUT **sin** dígito verificador. Si en la ficha quedó
-  // escrito con el dígito («19.644.297-9»), la cuenta tiene un número de más y
-  // la transferencia se rechaza o, peor, llega a otra cuenta. No se corrige
-  // sola: se avisa para que se arregle en la ficha.
-  const conDv = rut.replace(/K$/, '');
-  const cuentaConDv = cuenta === conDv && /rut/i.test(String(p.cuenta_tipo ?? ''));
-  if (cuentaConDv) {
-    ctx.avisos.push(`La cuenta RUT de ${p.nombre} está escrita con el dígito verificador `
-      + `(${cuenta}); debería ser ${rut.slice(0, -1)}. Corríjala en su ficha antes de subir la nómina.`);
+
+  // CuentaRUT de BancoEstado: el número de cuenta **es** el RUT sin dígito
+  // verificador, siempre. Por eso no se lee de la ficha sino que se arma del
+  // RUT (03-12-2026): en las fichas aparecía escrita con el dígito de más
+  // («19.644.297-9»), y esa transferencia se rechaza o llega a otra cuenta.
+  // Si lo escrito en la ficha era otra cosa, se paga igual al RUT y se dice,
+  // para que se corrija la ficha.
+  const escrita = cuentaLimpia(p.cuenta_numero);
+  const cuentaRut = /rut/i.test(String(p.cuenta_tipo ?? ''))
+    && mismoNombre('BancoEstado', p.banco);
+  const cuenta = cuentaRut ? rut.slice(0, -1) : escrita;
+  if (!cuenta) return { motivo: 'no tiene número de cuenta en su ficha', tipo: 'ficha' };
+  const corregida = cuentaRut && !!escrita && escrita !== cuenta;
+  if (corregida && escrita !== rut.replace(/K$/, '')) {
+    ctx.avisos.push(`La CuentaRUT de ${p.nombre} se paga al ${cuenta} (su RUT), pero en la ficha `
+      + `dice ${escrita}. Revise que la cuenta sea de verdad CuentaRUT de BancoEstado.`);
   }
 
   // El código lo pide la nómina salvo que el banco destino sea el mismo con
@@ -472,7 +477,8 @@ function filaNomina(ctx, mes, p) {
     _mismo_banco: mismoBanco,
     _sin_codigo: !mismoBanco && !b,    // sale con la columna del código vacía
     _por_confirmar: !mismoBanco && !!b?.por_confirmar,
-    _cuenta_con_dv: cuentaConDv,        // CuentaRUT escrita con el dígito verificador
+    _cuenta_rut: cuentaRut,             // la cuenta salió del RUT, no de la ficha
+    _cuenta_ficha: corregida ? escrita : '', // lo que decía la ficha, si era distinto
     // El código del banco aunque sea el mismo con que se paga: el archivo de
     // texto de Santander lo lleva (0037 en las cuentas Santander del ejemplo
     // del banco) y la planilla lo deja vacío.
