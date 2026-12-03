@@ -5420,6 +5420,380 @@ async function pintarInicio() {
   }
 }
 
+/* ===================================================== órdenes de compra
+
+   Dos listas en el mismo apartado (03-12-2026):
+   · Emitidas: las que GLOBSEG le hace a un proveedor. Nacen «por aprobar» y
+     solo José o Joaquín las aprueban o rechazan. Una rechazada se corrige y
+     vuelve a aprobación; una aprobada ya no se edita.
+   · Recibidas: las que manda un cliente para poder facturarle.
+   A cada una se le adjunta su PDF y se le anotan las facturas que la cubren.
+   Las reglas las hace cumplir el servidor (src/compras.js); acá solo se
+   muestran los botones que corresponden. */
+
+const CO = { datos: null, pestana: "emitida", buscar: "", estado: "", abierta: null, form: null, aviso: null };
+const CO_ESTADO = {
+  por_aprobar: ["Por aprobar", "e-solicitar_oc"], aprobada: ["Aprobada", "e-cerrado"],
+  rechazada: ["Rechazada", "e-rechazada"], vigente: ["Vigente", "e-cerrado"], anulada: ["Anulada", "e-en_curso"],
+};
+const CO_FILTRO = { por_aprobar: "Por aprobar", aprobada: "Aprobadas", rechazada: "Rechazadas",
+                    vigente: "Vigentes", anulada: "Anuladas" };
+/** «jgarridoh» → «José Garrido Huinca», con lo que manda el servidor. */
+const coQuien = u => esc(CO.datos?.nombres?.[u] || u || "—");
+const coSello = o => {
+  const [r, c] = CO_ESTADO[o.estado] || [o.estado, "e-en_curso"];
+  return `<span class="sello ${c}">${r}</span>`;
+};
+/** «1.234.567» → 1234567. Vacío o inválido → NaN. */
+const coPesos = v => { const s = String(v ?? "").replace(/[$\s.]/g, ""); return s ? Number(s) : NaN; };
+
+async function pintarCompras() {
+  const app = $("#app");
+  let d;
+  try {
+    d = await pedir("/compras");
+  } catch (e) {
+    app.innerHTML = `<section class="caja"><div class="caja__tit"><h2>Órdenes de compra</h2></div>
+      ${aviso("mal", "No se pudo abrir. ", e.message)}</section>`;
+    return;
+  }
+  CO.datos = d;
+  coPintar();
+}
+
+function coPintar() {
+  const d = CO.datos, emitida = CO.pestana === "emitida";
+  const todas = d.ordenes.filter(o => o.tipo === CO.pestana);
+  const vivas = todas.filter(o => o.estado !== "anulada");
+  const q = CO.buscar.trim().toLowerCase();
+  const lista = todas.filter(o =>
+    (!CO.estado || (CO.estado === "saldo" ? o.estado !== "anulada" && o.por_facturar > 0
+                                           && (o.tipo === "recibida" || o.estado === "aprobada")
+                                          : o.estado === CO.estado))
+    && (!q || [o.numero, o.contraparte, o.contraparte_rut, o.detalle, o.instalacion,
+               ...o.facturas.map(f => f.numero)].join(" ").toLowerCase().includes(q)));
+  const suma = (xs, k) => xs.reduce((s, o) => s + Number(o[k] || 0), 0);
+  const porAprobar = todas.filter(o => o.estado === "por_aprobar");
+  const conSaldo = vivas.filter(o => o.tipo === "recibida" || o.estado === "aprobada");
+  const n = t => d.ordenes.filter(o => o.tipo === t && o.estado !== "anulada").length;
+  const abierta = CO.abierta && d.ordenes.find(o => o.id === CO.abierta);
+
+  $("#app").innerHTML = `
+    ${d.puedo_aprobar && d.ordenes.some(o => o.estado === "por_aprobar")
+      ? aviso("ojo", `${d.ordenes.filter(o => o.estado === "por_aprobar").length} por aprobar. `,
+              "Están en Emitidas, con el filtro «Por aprobar».") : ""}
+    ${CO.aviso ? aviso(CO.aviso[0], CO.aviso[1], "") : ""}
+    <dl class="resumen">
+      ${emitida ? `<div class="ficha ${porAprobar.length ? "ficha--ojo" : ""}"><dt>Por aprobar</dt>
+          <dd class="num">${porAprobar.length}</dd><small>${clp(suma(porAprobar, "monto_total"))} en total</small></div>`
+        : `<div class="ficha"><dt>Vigentes</dt><dd class="num">${vivas.length}</dd>
+          <small>${clp(suma(vivas, "monto_total"))} en total</small></div>`}
+      <div class="ficha"><dt>Por facturar</dt><dd class="num" style="font-size:1.4rem">${clp(suma(conSaldo, "por_facturar"))}</dd>
+        <small>${emitida ? "de las aprobadas" : "de las vigentes"}</small></div>
+      <div class="ficha"><dt>${emitida ? "Facturado por pagar" : "Facturado por cobrar"}</dt>
+        <dd class="num" style="font-size:1.4rem">${clp(suma(vivas, "facturado") - suma(vivas, "pagado"))}</dd>
+        <small>facturas sin marcar como ${emitida ? "pagadas" : "cobradas"}</small></div>
+    </dl>
+
+    ${CO.form ? coFormulario() : ""}
+    ${abierta && !CO.form ? coDetalle(abierta) : ""}
+
+    <section class="caja">
+      <div class="caja__tit"><h2>Órdenes de compra</h2>
+        <span class="nota">${emitida ? `Las aprueban ${d.aprobadores.length ? "José o Joaquín Garrido" : "—"}` : "Las que mandan los clientes para facturar"}</span>
+        <button class="bt bt--chico" type="button" id="co-nueva">${emitida ? "Nueva orden de compra" : "Registrar orden de cliente"}</button></div>
+      <div class="tar-pestanas" role="tablist">
+        <button type="button" role="tab" data-co-pest="emitida" aria-selected="${emitida}">Emitidas a proveedores<span>${n("emitida")}</span></button>
+        <button type="button" role="tab" data-co-pest="recibida" aria-selected="${!emitida}">Recibidas de clientes<span>${n("recibida")}</span></button>
+      </div>
+      <div class="rejilla" style="padding-bottom:4px">
+        <label class="campo" style="grid-column:span 2"><span>Buscar</span>
+          <input type="search" id="co-buscar" value="${esc(CO.buscar)}" autocomplete="off"
+            placeholder="N°, ${emitida ? "proveedor" : "cliente"}, detalle, instalación o N° de factura"></label>
+        <label class="campo"><span>Mostrar</span><select id="co-estado">
+          <option value="">Todas</option>
+          ${(emitida ? ["por_aprobar", "aprobada", "rechazada", "anulada"] : ["vigente", "anulada"])
+            .map(k => `<option value="${k}"${CO.estado === k ? " selected" : ""}>${CO_FILTRO[k]}</option>`).join("")}
+          <option value="saldo"${CO.estado === "saldo" ? " selected" : ""}>Con saldo por facturar</option>
+        </select></label>
+      </div>
+      ${lista.length ? `<div class="desliza"><table><thead><tr>
+          <th>N°</th><th>Fecha</th><th>${emitida ? "Proveedor" : "Cliente"}</th><th>Instalación</th><th>Detalle</th>
+          <th class="num">Total</th><th class="num">Por facturar</th><th>Estado</th><th></th></tr></thead><tbody>
+        ${lista.map(o => `<tr${o.id === CO.abierta ? ' class="fila--revisar"' : ""}>
+          <td style="white-space:nowrap"><b>${esc(o.numero)}</b></td><td style="white-space:nowrap">${fecha(o.fecha)}</td>
+          <td>${esc(o.contraparte)}${o.contraparte_rut ? `<br><small style="color:var(--texto-3)">${esc(o.contraparte_rut)}</small>` : ""}</td>
+          <td>${esc(o.instalacion || "—")}</td>
+          <td style="max-width:280px">${esc((o.detalle || "—").slice(0, 90))}${(o.detalle || "").length > 90 ? "…" : ""}</td>
+          <td class="num">${clp(o.monto_total)}</td>
+          <td class="num">${o.estado === "anulada" ? "—" : clp(o.por_facturar)}</td>
+          <td>${coSello(o)}</td>
+          <td><button class="bt bt--fino bt--chico" type="button" data-co-ver="${o.id}">Ver</button></td></tr>`).join("")}
+        </tbody></table></div>`
+        : `<p class="vacio">${todas.length ? "Ninguna orden calza con la búsqueda." : emitida
+            ? "Todavía no hay órdenes emitidas." : "Todavía no hay órdenes de clientes registradas."}</p>`}
+    </section>`;
+  coConectar(abierta);
+}
+
+/** El formulario para crear o corregir. */
+function coFormulario() {
+  const d = CO.datos, edita = CO.form !== "nueva" && d.ordenes.find(o => o.id === CO.form);
+  const tipo = edita ? edita.tipo : CO.pestana, o = edita || {};
+  const emitida = tipo === "emitida";
+  const v = k => esc(o[k] ?? "");
+  const clienteOtro = !emitida && edita && !edita.cliente_id;
+  return `<section class="caja" id="co-form-caja">
+    <div class="caja__tit"><h2>${edita ? `Corregir ${esc(edita.numero)}`
+      : emitida ? "Nueva orden de compra a un proveedor" : "Registrar orden de compra de un cliente"}</h2>
+      <span class="nota">${emitida && !edita ? "El N° lo pone el sistema. Queda por aprobar." : ""}${
+        edita?.estado === "rechazada" ? "Al guardar vuelve a quedar por aprobar." : ""}</span></div>
+    <form id="co-form" autocomplete="off">
+      <div class="rejilla">
+        ${emitida ? `
+          <label class="campo" style="grid-column:span 2"><span>Proveedor *</span>
+            <input name="contraparte" required value="${v("contraparte")}" placeholder="Razón social o nombre"></label>
+          <label class="campo"><span>RUT del proveedor</span>
+            <input name="contraparte_rut" value="${v("contraparte_rut")}" placeholder="76.123.456-7"></label>`
+        : `
+          <label class="campo" style="grid-column:span 2"><span>Cliente *</span>
+            <select name="cliente_id" id="co-cliente">
+              <option value="">Elija…</option>
+              ${d.clientes.map(c => `<option value="${c.id}"${o.cliente_id === c.id ? " selected" : ""}>${esc(c.nombre)}</option>`).join("")}
+              <option value="otro"${clienteOtro ? " selected" : ""}>Otro (escribirlo)</option>
+            </select></label>
+          <label class="campo" id="co-otro"${clienteOtro ? "" : " hidden"}><span>Nombre del cliente *</span>
+            <input name="contraparte" value="${clienteOtro ? v("contraparte") : ""}"></label>
+          <label class="campo"><span>N° de la orden del cliente *</span>
+            <input name="numero" required value="${v("numero")}"></label>`}
+        <label class="campo"><span>Fecha *</span>
+          <input type="date" name="fecha" required value="${esc(o.fecha || hoyISO())}"></label>
+        <label class="campo"><span>Instalación</span><select name="instalacion_id">
+          <option value="">${emitida ? "General (no es de una instalación)" : "—"}</option>
+          ${d.instalaciones.map(i => `<option value="${i.id}"${o.instalacion_id === i.id ? " selected" : ""}>${esc(i.nombre)}</option>`).join("")}
+        </select></label>
+        <label class="campo" style="grid-column:1/-1"><span>${emitida ? "Qué se compra *" : "Detalle del servicio"}</span>
+          <textarea name="detalle" rows="3"${emitida ? " required" : ""}
+            placeholder="${emitida ? "Ej.: 10 chaquetas talla L, 2 radios Motorola…" : "Ej.: Servicio de guardias diciembre 2026"}">${v("detalle")}</textarea></label>
+        <label class="campo"><span>Monto neto *</span>
+          <input name="monto_neto" id="co-neto" inputmode="numeric" required
+            value="${o.monto_neto != null ? Number(o.monto_neto).toLocaleString("es-CL") : ""}"></label>
+        <label class="campo"><span>Total *</span>
+          <input name="monto_total" id="co-total" inputmode="numeric" required
+            value="${o.monto_total != null ? Number(o.monto_total).toLocaleString("es-CL") : ""}">
+          <small style="color:var(--texto-3);font-size:.75rem">Se calcula con IVA (19%) al escribir el neto; se puede cambiar.</small></label>
+        <label class="campo" style="justify-content:center"><span>&nbsp;</span>
+          <span style="display:flex;gap:8px;align-items:center;font-size:.84rem;color:var(--texto)">
+            <input type="checkbox" id="co-exento" style="width:auto"${o.monto_total != null && o.monto_total === o.monto_neto ? " checked" : ""}> Exento de IVA</span></label>
+        <label class="campo" style="grid-column:1/-1"><span>Observación</span>
+          <input name="observacion" value="${v("observacion")}"></label>
+        ${edita ? "" : `<label class="campo" style="grid-column:1/-1"><span>PDF de la orden (opcional, se puede agregar después)</span>
+          <input type="file" id="co-archivo" accept="application/pdf,image/*"></label>`}
+      </div>
+      <div class="pie-form">
+        <button class="bt" type="submit">${edita ? "Guardar cambios" : emitida ? "Emitir y mandar a aprobación" : "Registrar"}</button>
+        <button class="bt bt--fino" type="button" id="co-cancelar">Cancelar</button>
+        <span class="mensaje" id="co-m-form"></span>
+      </div>
+    </form></section>`;
+}
+
+/** La orden abierta: datos, archivo, acciones y facturas. */
+function coDetalle(o) {
+  const d = CO.datos, emitida = o.tipo === "emitida";
+  const yo = estado.usuario.usuario;
+  const puedeAprobar = emitida && o.estado === "por_aprobar" && d.puedo_aprobar;
+  const puedeEditar = o.estado !== "anulada" && !(emitida && o.estado === "aprobada");
+  const puedeAnular = o.estado !== "anulada" && !o.facturas.length
+    && !(emitida && o.estado === "aprobada" && !d.puedo_aprobar);
+  const facturable = o.estado !== "anulada" && (!emitida || o.estado === "aprobada");
+  const dato = (r, v) => `<div class="campo"><span>${r}</span><p style="margin:2px 0 0;color:var(--texto);font-size:.9rem">${v}</p></div>`;
+  return `<section class="caja" id="co-detalle">
+    <div class="caja__tit"><h2>${emitida ? "Orden de compra" : "Orden del cliente"} ${esc(o.numero)}</h2>
+      ${coSello(o)}<span style="flex:1"></span>
+      <button class="bt bt--fino bt--chico" type="button" id="co-cerrar">Cerrar</button></div>
+    ${o.estado === "rechazada" ? aviso("mal", "Rechazada. ", `${o.motivo || ""} Corríjala y vuelve a quedar por aprobar.`) : ""}
+    ${o.estado === "anulada" ? aviso("ojo", "Anulada. ", o.motivo || "") : ""}
+    ${emitida && o.estado === "por_aprobar" && !d.puedo_aprobar
+      ? aviso("ojo", "Esperando aprobación. ", "La aprueban José o Joaquín Garrido.") : ""}
+    <div class="rejilla">
+      ${dato(emitida ? "Proveedor" : "Cliente", `${esc(o.contraparte)}${o.contraparte_rut ? " · " + esc(o.contraparte_rut) : ""}`)}
+      ${dato("Fecha", fecha(o.fecha))}
+      ${dato("Instalación", esc(o.instalacion || "—"))}
+      ${dato("Neto / total", `${clp(o.monto_neto)} / <b>${clp(o.monto_total)}</b>`)}
+      ${dato("Facturado", `${clp(o.facturado)} · por facturar <b>${clp(o.por_facturar)}</b>`)}
+      ${dato(emitida ? "Pagado" : "Cobrado", clp(o.pagado))}
+      ${dato("Registrada por", `${coQuien(o.creado_por)} el ${fecha(String(o.creado_en).slice(0, 10))}`)}
+      ${emitida && o.aprobado_por ? dato(o.estado === "rechazada" ? "Rechazada por" : "Aprobada por",
+          `${coQuien(o.aprobado_por)} el ${fecha(String(o.aprobado_en).slice(0, 10))}`) : ""}
+      <div class="campo" style="grid-column:1/-1"><span>${emitida ? "Qué se compra" : "Detalle"}</span>
+        <p style="margin:2px 0 0;color:var(--texto);font-size:.9rem;white-space:pre-wrap">${esc(o.detalle || "—")}</p></div>
+      ${o.observacion ? `<div class="campo" style="grid-column:1/-1"><span>Observación</span>
+        <p style="margin:2px 0 0;color:var(--texto);font-size:.9rem">${esc(o.observacion)}</p></div>` : ""}
+    </div>
+    <div class="pie-form">
+      ${o.tiene_archivo ? `<a class="bt bt--fino bt--chico" href="/api/compras/${o.id}/archivo" target="_blank" rel="noopener">Ver PDF</a>` : ""}
+      <label class="bt bt--fino bt--chico" style="cursor:pointer">${o.tiene_archivo ? "Reemplazar PDF" : "Adjuntar PDF"}
+        <input type="file" id="co-subir" accept="application/pdf,image/*" hidden></label>
+      ${puedeEditar ? `<button class="bt bt--fino bt--chico" type="button" id="co-editar">Corregir</button>` : ""}
+      ${puedeAprobar ? `<button class="bt bt--chico" type="button" id="co-aprobar">Aprobar</button>` : ""}
+      <span class="mensaje" id="co-m-det"></span>
+    </div>
+    ${puedeAprobar || puedeAnular ? `<div class="pie-form">
+      <input id="co-motivo" placeholder="Motivo (para rechazar o anular)" style="max-width:380px">
+      ${puedeAprobar ? `<button class="bt bt--fino bt--chico" type="button" id="co-rechazar">Rechazar</button>` : ""}
+      ${puedeAnular ? `<button class="bt bt--fino bt--chico" type="button" id="co-anular">Anular</button>` : ""}
+    </div>` : ""}
+
+    <div class="caja__tit" style="border-top:1px solid var(--borde-suave)"><h2 style="font-size:1rem">Facturas</h2>
+      <span class="nota">${o.facturas.length ? `${o.facturas.length} anotada${o.facturas.length > 1 ? "s" : ""}` : ""}</span></div>
+    ${o.facturas.length ? `<div class="desliza"><table><thead><tr><th>N° factura</th><th>Fecha</th>
+        <th class="num">Monto</th><th>${emitida ? "Pagada" : "Cobrada"}</th><th></th></tr></thead><tbody>
+      ${o.facturas.map(f => `<tr><td><b>${esc(f.numero)}</b></td><td>${fecha(f.fecha)}</td><td class="num">${clp(f.monto)}</td>
+        <td>${f.pagada_en ? `<span class="sello e-cerrado">${fecha(f.pagada_en)}</span>` : `<span class="sello e-solicitar_oc">Pendiente</span>`}</td>
+        <td style="white-space:nowrap">
+          ${f.pagada_en ? `<button class="bt bt--fino bt--chico" type="button" data-co-pago="${f.id}" data-valor="">Desmarcar</button>`
+            : `<input type="date" id="co-pf-${f.id}" value="${hoyISO()}" style="width:auto;padding:5px 8px">
+               <button class="bt bt--fino bt--chico" type="button" data-co-pago="${f.id}">Marcar ${emitida ? "pagada" : "cobrada"}</button>`}
+          <button class="bt bt--fino bt--chico" type="button" data-co-quitar="${f.id}" title="Quitar la factura">✕</button></td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="vacio" style="padding:12px 16px">${facturable
+        ? "Todavía no tiene facturas anotadas." : emitida && o.estado !== "anulada"
+        ? "Las facturas se anotan cuando la orden está aprobada." : "—"}</p>`}
+    ${facturable && o.por_facturar > 0 ? `<form id="co-fact" class="rejilla" autocomplete="off" style="align-items:end">
+        <label class="campo"><span>N° de factura *</span><input name="numero" required></label>
+        <label class="campo"><span>Fecha *</span><input type="date" name="fecha" required value="${hoyISO()}"></label>
+        <label class="campo"><span>Monto *</span><input name="monto" inputmode="numeric" required
+          value="${Number(o.por_facturar).toLocaleString("es-CL")}"></label>
+        <div><button class="bt bt--chico" type="submit">Anotar factura</button></div>
+      </form>` : ""}
+  </section>`;
+}
+
+function coConectar(abierta) {
+  const repintar = () => coPintar();
+  const recargarCo = async (aviso_) => {
+    CO.aviso = aviso_ || null;
+    CO.datos = await pedir("/compras");
+    coPintar();
+  };
+  for (const b of document.querySelectorAll("[data-co-pest]")) b.onclick = () => {
+    CO.pestana = b.dataset.coPest; CO.estado = ""; CO.abierta = null; CO.form = null; CO.aviso = null; repintar();
+  };
+  const busca = $("#co-buscar");
+  busca.oninput = () => {
+    CO.buscar = busca.value;
+    clearTimeout(busca._t);
+    busca._t = setTimeout(() => {
+      const donde = busca.selectionStart;
+      coPintar();
+      const nuevo = $("#co-buscar"); nuevo.focus(); nuevo.setSelectionRange(donde, donde);
+    }, 200);
+  };
+  $("#co-estado").onchange = e => { CO.estado = e.target.value; repintar(); };
+  $("#co-nueva").onclick = () => { CO.form = "nueva"; CO.abierta = null; CO.aviso = null; repintar(); window.scrollTo(0, 0); };
+  for (const b of document.querySelectorAll("[data-co-ver]")) b.onclick = () => {
+    CO.abierta = Number(b.dataset.coVer); CO.form = null; CO.aviso = null; repintar(); window.scrollTo(0, 0);
+  };
+
+  // ---- formulario
+  const f = $("#co-form");
+  if (f) {
+    $("#co-cancelar").onclick = () => { CO.form = null; repintar(); };
+    const neto = $("#co-neto"), total = $("#co-total"), exento = $("#co-exento");
+    let totalTocado = !!total.value && coPesos(total.value) !== Math.round(coPesos(neto.value) * 1.19);
+    const calcular = () => {
+      const n = coPesos(neto.value);
+      if (!Number.isFinite(n)) return;
+      if (!totalTocado || exento.checked) {
+        total.value = Math.round(exento.checked ? n : n * 1.19).toLocaleString("es-CL");
+      }
+    };
+    neto.oninput = calcular;
+    exento.onchange = () => { totalTocado = false; calcular(); };
+    total.oninput = () => { totalTocado = true; };
+    const cli = $("#co-cliente");
+    if (cli) cli.onchange = () => { $("#co-otro").hidden = cli.value !== "otro"; };
+    f.onsubmit = async ev => {
+      ev.preventDefault();
+      const m = $("#co-m-form"), bt = f.querySelector("button[type=submit]");
+      const c = Object.fromEntries(new FormData(f));
+      c.monto_neto = coPesos(c.monto_neto); c.monto_total = coPesos(c.monto_total);
+      if (c.cliente_id === "otro") c.cliente_id = "";
+      if (!c.cliente_id && cli && !c.contraparte) { decir(m, "Elija el cliente o escriba su nombre", "error"); return; }
+      const edita = CO.form !== "nueva" ? CO.form : null;
+      if (!edita) c.tipo = CO.pestana;
+      decir(m, "Guardando…"); bt.disabled = true;
+      try {
+        const r = await pedir(edita ? `/compras/${edita}` : "/compras",
+          { method: edita ? "PATCH" : "POST", body: JSON.stringify(c) });
+        const archivo = $("#co-archivo")?.files?.[0];
+        let nota = "";
+        if (archivo) {
+          try { await coSubir(r.orden.id, archivo); }
+          catch (e) { nota = ` Ojo: el PDF no se subió (${e.message}); agréguelo desde la orden.`; }
+        }
+        CO.form = null; CO.abierta = r.orden.id;
+        await recargarCo([nota ? "ojo" : "bien", (edita ? "Cambios guardados. " : r.orden.tipo === "emitida"
+          ? `Orden ${r.orden.numero} emitida y por aprobar.` : `Orden ${r.orden.numero} registrada.`) + nota]);
+      } catch (e) { decir(m, e.message, "error"); bt.disabled = false; }
+    };
+  }
+
+  if (!abierta || CO.form) return;
+  // ---- detalle
+  const m = $("#co-m-det");
+  const hacer = async (ruta, opciones, texto) => {
+    decir(m, "Guardando…");
+    try { await pedir(ruta, opciones); await recargarCo(["bien", texto]); }
+    catch (e) { decir(m, e.message, "error"); }
+  };
+  $("#co-cerrar").onclick = () => { CO.abierta = null; CO.aviso = null; repintar(); };
+  if ($("#co-editar")) $("#co-editar").onclick = () => { CO.form = abierta.id; repintar(); window.scrollTo(0, 0); };
+  if ($("#co-aprobar")) $("#co-aprobar").onclick = () =>
+    hacer(`/compras/${abierta.id}/aprobar`, { method: "POST", body: "{}" }, `Orden ${abierta.numero} aprobada.`);
+  for (const [id, accion, texto] of [["#co-rechazar", "rechazar", "rechazada"], ["#co-anular", "anular", "anulada"]]) {
+    if (!$(id)) continue;
+    $(id).onclick = () => {
+      const motivo = $("#co-motivo").value.trim();
+      if (!motivo) { decir(m, `Escriba el motivo para ${accion === "rechazar" ? "rechazarla" : "anularla"}`, "error"); $("#co-motivo").focus(); return; }
+      hacer(`/compras/${abierta.id}/${accion}`, { method: "POST", body: JSON.stringify({ motivo }) },
+        `Orden ${abierta.numero} ${texto}.`);
+    };
+  }
+  $("#co-subir").onchange = async e => {
+    const a = e.target.files[0];
+    if (!a) return;
+    decir(m, "Subiendo…");
+    try { await coSubir(abierta.id, a); await recargarCo(["bien", "PDF adjuntado."]); }
+    catch (err) { decir(m, err.message, "error"); }
+  };
+  const ff = $("#co-fact");
+  if (ff) ff.onsubmit = ev => {
+    ev.preventDefault();
+    const c = Object.fromEntries(new FormData(ff));
+    c.monto = coPesos(c.monto);
+    hacer(`/compras/${abierta.id}/facturas`, { method: "POST", body: JSON.stringify(c) }, `Factura ${c.numero} anotada.`);
+  };
+  for (const b of document.querySelectorAll("[data-co-pago]")) b.onclick = () => {
+    const id = b.dataset.coPago;
+    const valor = b.dataset.valor === "" ? null : $(`#co-pf-${id}`)?.value;
+    hacer(`/compras/facturas/${id}`, { method: "PATCH", body: JSON.stringify({ pagada_en: valor }) },
+      valor ? "Factura marcada." : "Marca quitada.");
+  };
+  for (const b of document.querySelectorAll("[data-co-quitar]")) b.onclick = () => {
+    if (!confirm("¿Quitar esta factura de la orden?")) return;
+    hacer(`/compras/facturas/${b.dataset.coQuitar}`, { method: "DELETE" }, "Factura quitada.");
+  };
+}
+
+async function coSubir(id, archivo) {
+  const r = await fetch(`/api/compras/${id}/archivo`, { method: "POST", body: archivo,
+    headers: { "x-archivo-nombre": encodeURIComponent(archivo.name) } });
+  const c = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(c.error || `Error ${r.status}`);
+  return c;
+}
+
 const VISTAS = {
   /* La portada la ve toda cuenta de oficina: lo que muestra adentro se filtra
      por permiso. Va con la lista de módulos de oficina y no sin módulo, para
@@ -5440,6 +5814,7 @@ const VISTAS = {
   extra: { rotulo: "Registrar extra", pintar: pintarNuevoExtra, modulo: "facturacion" },
   rotacion: { rotulo: "Rotación", pintar: pintarRotacion, modulo: "personal" },
   planilla: { rotulo: "Planilla de turnos", pintar: pintarPlanilla, modulo: "planilla" },
+  compras: { rotulo: "Órdenes de compra", pintar: pintarCompras, modulo: "compras" },
   trabajadores: { rotulo: "Trabajadores", pintar: pintarTrabajadores, modulo: "personal" },
   libro: { rotulo: "Asistencia", pintar: pintarLibro, modulo: "personal" },
   bitacora: { rotulo: "Bitácora", pintar: pintarBitacora, modulo: "facturacion" },
@@ -5479,6 +5854,7 @@ const GRUPOS = [
   { rotulo: "Cobranza",    vistas: ["panel", "calendario", "pagos", "bitacora"] },
   { rotulo: "Comercial",   vistas: ["contactos", "cotizaciones"] },
   { rotulo: "Operaciones", vistas: ["planilla", "servicio", "instalaciones", "extra", "rotacion", "libro", "trabajadores"] },
+  { rotulo: "Compras",     vistas: ["compras"] },
   { rotulo: "Sistema",     vistas: ["usuarios"] },
 ];
 

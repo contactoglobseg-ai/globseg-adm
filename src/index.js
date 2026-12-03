@@ -32,6 +32,7 @@ import * as usr from './usuarios.js';
 import * as alertas from './alertas.js';
 import * as mandante from './mandante.js';
 import * as tareas from './tareas.js';
+import * as compras from './compras.js';
 import { redireccionHttps, cabecerasSeguridad, conCabeceras, soloHttps }
   from './seguridad.js';
 import { ipDe, huellaDe, revisarLimite, limpiarHuellas, MENSAJES as MENSAJES_LIMITE,
@@ -339,7 +340,8 @@ async function api(request, env, url, usuario) {
     && (/^\/rrhh\/documentos\/\d+\/archivo$/.test(ruta)
         || /^\/pagos\/estados\/\d+\/archivo$/.test(ruta)
         || /^\/documentos\/prevencion(\/carpeta|\/guardados)?$/.test(ruta)
-        || /^\/tareas\/\d+\/archivo$/.test(ruta));
+        || /^\/tareas\/\d+\/archivo$/.test(ruta)
+        || /^\/compras\/\d+\/archivo$/.test(ruta));
 
   // PUT entra desde el 04-11-2026: la semana de la rotación se manda entera y
   // reemplaza lo que había, que es exactamente lo que significa PUT. Era la
@@ -1461,6 +1463,56 @@ async function api(request, env, url, usuario) {
     }
     if (mP && metodo === 'DELETE') {
       return json(await planilla.quitar(env, usuario.usuario, Number(mP[1])));
+    }
+    return error('Ruta no encontrada', 404);
+  }
+
+  /**
+   * Órdenes de compra: las que GLOBSEG emite a proveedores (con aprobación de
+   * José o Joaquín) y las que mandan los clientes. Las abre el permiso
+   * `compras`, que el 03-12-2026 tienen Joaquín, José, Sebastián y vislaj.
+   * Ver src/compras.js.
+   */
+  if (ruta === '/compras' || ruta.startsWith('/compras/')) {
+    if (!puede(usuario, 'compras')) return error('Sin acceso a este módulo', 403);
+    if (!(await compras.tablaLista(env))) {
+      return json({ sin_migracion: true, migracion: compras.MIGRACION,
+                    aviso: `Falta aplicar la migración ${compras.MIGRACION} en Supabase.` }, 503);
+    }
+    const yo = usuario.usuario;
+    const resp = (r, ok = 200) => (r.error ? error(r.error, r.status) : json(r, ok));
+    if (ruta === '/compras' && metodo === 'GET') return json(await compras.listar(env, yo));
+    if (ruta === '/compras' && metodo === 'POST') return resp(await compras.crear(env, yo, cuerpo), 201);
+    let mC = ruta.match(/^\/compras\/(\d+)$/);
+    if (mC && metodo === 'PATCH') return resp(await compras.editar(env, yo, Number(mC[1]), cuerpo));
+    mC = ruta.match(/^\/compras\/(\d+)\/(aprobar|rechazar|anular)$/);
+    if (mC && metodo === 'POST') {
+      return resp(await compras.cambiarEstado(env, yo, Number(mC[1]), mC[2], cuerpo.motivo));
+    }
+    mC = ruta.match(/^\/compras\/(\d+)\/facturas$/);
+    if (mC && metodo === 'POST') return resp(await compras.agregarFactura(env, yo, Number(mC[1]), cuerpo), 201);
+    mC = ruta.match(/^\/compras\/facturas\/(\d+)$/);
+    if (mC && metodo === 'PATCH') return resp(await compras.marcarPagada(env, yo, Number(mC[1]), cuerpo.pagada_en));
+    if (mC && metodo === 'DELETE') return resp(await compras.quitarFactura(env, yo, Number(mC[1])));
+    mC = ruta.match(/^\/compras\/(\d+)\/archivo$/);
+    if (mC && metodo === 'POST') {
+      if (Number(request.headers.get('content-length') || 0) > arch.MAX_BYTES) {
+        return error('El archivo pesa más de 10 MB', 413);
+      }
+      const bytes = new Uint8Array(await request.arrayBuffer());
+      let nombre = '';
+      try { nombre = decodeURIComponent(request.headers.get('x-archivo-nombre') || ''); } catch (_) {}
+      return resp(await compras.subirArchivo(env, yo, Number(mC[1]), bytes, nombre), 201);
+    }
+    if (mC && metodo === 'GET') {
+      const a = await compras.archivo(env, Number(mC[1]));
+      if (!a) return error('Esa orden no tiene archivo', 404);
+      return new Response(a.contenido, { headers: {
+        'content-type': a.tipo, 'content-disposition': arch.comoAdjunto(a.nombre),
+        ...(a.tipo === 'application/pdf' ? {} : { 'content-security-policy': "default-src 'none'" }),
+        'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY',
+        'cache-control': 'no-store, private', ...soloHttps(),
+      } });
     }
     return error('Ruta no encontrada', 404);
   }

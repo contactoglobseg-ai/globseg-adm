@@ -16,7 +16,9 @@
     // Quiénes ven en Personas → Documentos la lista «Por firmar por la
     // empresa»: José (representante legal) y Joaquín, que firma por él en un
     // caso extremo. Separados por coma. Ver docs.porFirmarEmpresa.
-    "FIRMA_EMPRESA_USUARIOS": "jgarridoh,jgarridob"
+    "FIRMA_EMPRESA_USUARIOS": "jgarridoh,jgarridob",
+    // Quiénes aprueban las órdenes de compra emitidas (src/compras.js).
+    "OC_APRUEBAN": "jgarridoh,jgarridob"
   },
   "observability": { "enabled": true },
 
