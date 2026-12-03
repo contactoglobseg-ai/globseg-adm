@@ -1958,6 +1958,8 @@ async function pintarFicha(id) {
     <p style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       <button class="bt bt--fino bt--chico" id="volver">← Volver al personal</button>
       <span style="flex:1"></span>
+      <button class="bt bt--fino bt--chico" id="f-pdf-contrato"
+        title="Con previsión, salud, banco y contacto de emergencia: para RR.HH. y el contrato">Ficha completa (contrato)</button>
       <button class="bt bt--fino bt--chico" id="f-pdf-mandante">Ficha PDF para la mandante</button>
       <button class="bt bt--chico" id="f-zip-mandante">Carpeta completa (ZIP)</button>
       <span class="mensaje" id="m-f-mandante"></span></p>
@@ -1999,6 +2001,8 @@ async function pintarFicha(id) {
     ${seccionHistorial()}
     ${seccionDatos(t, c)}`;
 
+  $("#f-pdf-contrato").onclick = () => bajarFichaContrato(id, t, $("#m-f-mandante"))
+    .catch(e => decir($("#m-f-mandante"), e.message, "error"));
   $("#f-pdf-mandante").onclick = () => bajarFichaMandante(id, $("#m-f-mandante"))
     .catch(e => decir($("#m-f-mandante"), e.message, "error"));
   $("#f-zip-mandante").onclick = async () => {
@@ -6934,7 +6938,8 @@ let LOGO_PDF;
 const logoPdf = async () => (LOGO_PDF === undefined ? (LOGO_PDF = await cargarLogo("logo.png", 220)) : LOGO_PDF);
 
 /** La ficha de una persona, en PDF. Devuelve un Blob. */
-async function pdfFichaMandante(t, empresa, emitido) {
+async function pdfFichaMandante(t, empresa, emitido, op = {}) {
+  const completa = !!op.completa;
   await cargarScript(JSPDF);
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: "mm", format: "a4" });
@@ -6962,7 +6967,7 @@ async function pdfFichaMandante(t, empresa, emitido) {
   const pie = () => {
     doc.setDrawColor(...linea).line(M, H - 14, A - M, H - 14);
     doc.setFont("helvetica", "normal").setFontSize(7.5).setTextColor(...gris);
-    doc.text(`Ficha del trabajador · ${t.nombre} · emitida el ${fecha(emitido)} por ${nombreEmpresa}`, M, H - 9);
+    doc.text(`Ficha del trabajador${completa ? " (uso interno, RR.HH.)" : ""} · ${t.nombre} · emitida el ${fecha(emitido)} por ${nombreEmpresa}`, M, H - 9);
     doc.text(`Página ${doc.getNumberOfPages()}`, A - M, H - 9, { align: "right" });
   };
   const saltar = alto => {
@@ -6983,15 +6988,20 @@ async function pdfFichaMandante(t, empresa, emitido) {
     const col = ancho / 2, filas = [];
     for (let i = 0; i < pares.length; i += 2) filas.push(pares.slice(i, i + 2));
     for (const fila of filas) {
-      saltar(11);
-      fila.forEach(([rotulo, valor], j) => {
+      // Un valor largo (una dirección, una observación) ocupa varias líneas:
+      // la fila crece con el más alto para no pisar la siguiente.
+      doc.setFont("helvetica", "bold").setFontSize(9.6);
+      const lineas = fila.map(([, valor]) => doc.splitTextToSize(String(valor || "-"), col - 6));
+      const alto = 11 + (Math.max(...lineas.map(l => l.length)) - 1) * 4.2;
+      saltar(alto);
+      fila.forEach(([rotulo], j) => {
         const x = M + j * col;
         doc.setFont("helvetica", "normal").setFontSize(7.3).setTextColor(...gris);
         doc.text(rotulo.toUpperCase(), x, y);
         doc.setFont("helvetica", "bold").setFontSize(9.6).setTextColor(25, 25, 40);
-        doc.text(String(valor || "-"), x, y + 4.6, { maxWidth: col - 6 });
+        doc.text(lineas[j], x, y + 4.6);
       });
-      y += 11;
+      y += alto;
     }
     y += 2;
   };
@@ -7000,7 +7010,7 @@ async function pdfFichaMandante(t, empresa, emitido) {
 
   // ---- título y nombre
   doc.setFont("helvetica", "bold").setFontSize(9).setTextColor(...gris);
-  doc.text("FICHA DEL TRABAJADOR", M, y);
+  doc.text(completa ? "FICHA DEL TRABAJADOR · DATOS PARA EL CONTRATO" : "FICHA DEL TRABAJADOR", M, y);
   y += 7;
   doc.setFontSize(17).setTextColor(...tinta);
   doc.text(t.nombre || "", M, y, { maxWidth: ancho - 50 });
@@ -7018,6 +7028,7 @@ async function pdfFichaMandante(t, empresa, emitido) {
     ["Nacionalidad", t.nacionalidad], ["Estado civil", t.estado_civil],
     ["Teléfono", t.telefono], ["Correo", t.email],
     ["Dirección", [t.direccion, t.comuna, t.region].filter(Boolean).join(", ")],
+    ...(completa ? [["Sexo", ROTULO_SEXO[t.sexo] || t.sexo], ["Nivel de estudios", t.nivel_estudios]] : []),
   ]);
 
   seccion("Datos laborales");
@@ -7029,7 +7040,32 @@ async function pdfFichaMandante(t, empresa, emitido) {
     ["Contrato vigente desde", t.contrato_desde ? fecha(t.contrato_desde) : ""],
     ["Contrato vigente hasta", t.contrato_hasta ? fecha(t.contrato_hasta)
       : (t.sin_contrato ? "" : "Indefinido")],
+    ...(completa ? [["Licencia de conducir", t.licencia_conducir],
+                    ["Años de servicio previos", t.anios_previos ? String(t.anios_previos) : "0"]] : []),
   ]);
+
+  // ---- solo en la ficha para el contrato (RR.HH.): lo que no sale a la mandante
+  if (completa) {
+    const siNo = v => (v === true ? "Sí" : v === false ? "No" : "");
+    const peso = v => (v ? `$${Number(v).toLocaleString("es-CL")}` : "No registra");
+    seccion("Previsión y salud");
+    rejilla([
+      ["AFP", t.afp], ["Sistema de salud", ROTULO_SALUD[t.salud_sistema] || t.salud_sistema],
+      ["Isapre", t.salud_sistema === "isapre" ? t.salud_isapre : "No aplica"],
+      ["Plan de salud (UF)", t.salud_sistema === "isapre" && t.salud_plan_uf ? String(t.salud_plan_uf) : "No aplica"],
+      ["Pensionado", siNo(t.jubilado)], ["APV mensual", peso(t.apv_monto)],
+      ["Caja de compensación", t.caja_compensacion || "No registra"], ["Discapacidad", siNo(t.discapacidad)],
+      ...(t.prevision_salud_nota ? [["Nota previsional", t.prevision_salud_nota]] : []),
+    ]);
+    seccion("Datos bancarios (pago de remuneraciones)");
+    rejilla([["Banco", t.banco], ["Tipo de cuenta", t.cuenta_tipo], ["N° de cuenta", t.cuenta_numero]]);
+    seccion("Contacto de emergencia");
+    rejilla([["Nombre", t.emergencia_nombre], ["Parentesco", t.emergencia_parentesco],
+             ["Teléfono", t.emergencia_telefono]]);
+    seccion("Uniforme y observaciones");
+    rejilla([["Talla de uniforme", t.talla_uniforme], ["Talla de calzado", t.talla_zapato],
+             ["Observaciones", t.observaciones]]);
+  }
 
   // ---- documentos: tabla con estado de color
   seccion("Estado de documentos");
@@ -7082,6 +7118,25 @@ async function pdfFichaMandante(t, empresa, emitido) {
 
 const carpetaPersona = t => [t.nombre, t.rut ? rutLindoSeguro(t.rut) : ""].map(limpioZip).filter(Boolean).join("_") || `persona-${t.id}`;
 const EXT_TIPO = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic" };
+
+const ROTULO_SEXO = { M: "Masculino", F: "Femenino" };
+const ROTULO_SALUD = { fonasa: "FONASA", isapre: "Isapre" };
+
+/* 03-12-2026, pedido de Sebastián. La ficha para la mandante deja fuera la
+   previsión, la salud y el banco a propósito; RR.HH. los necesita para
+   redactar el contrato. Esta es la misma ficha con esos datos agregados. Se
+   arma con la ficha que ya está abierta en pantalla (trae todos los campos)
+   y con la empresa y los documentos que entrega /documentos/mandante/fichas. */
+async function bajarFichaContrato(id, ficha, m) {
+  decir(m, "Armando la ficha completa…");
+  const r = await pedir("/documentos/mandante/fichas", { method: "POST", body: JSON.stringify({ ids: [id] }) });
+  const base = r.trabajadores[0];
+  if (!base) throw new Error("No encontré a esa persona.");
+  const t = { ...ficha, ...base };
+  bajarBlob(await pdfFichaMandante(t, r.empresa, r.emitido_en.slice(0, 10), { completa: true }),
+    `Ficha_completa_${carpetaPersona(t)}.pdf`);
+  decir(m, "Listo: ficha completa descargada.", "ok");
+}
 
 /** Ficha sola de una persona, en PDF. */
 async function bajarFichaMandante(id, m) {
