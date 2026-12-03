@@ -488,10 +488,10 @@ async function api(request, env, url, usuario) {
     if (ruta === '/cotizaciones' && metodo === 'GET') {
       // La UF va acá y no en /catalogos: la pide la pantalla que cotiza, y
       // /catalogos lo llaman todas las cuentas al arrancar.
-      const [cotizaciones, uf, con_uf] = await Promise.all([
-        cotiz.listar(env), cotiz.ufVigente(env), cotiz.soportaUF(env),
+      const [cotizaciones, uf, con_uf, clientes] = await Promise.all([
+        cotiz.listar(env), cotiz.ufVigente(env), cotiz.soportaUF(env), cotiz.clientesGuardados(env),
       ]);
-      return json({ cotizaciones, uf, con_uf });
+      return json({ cotizaciones, uf, con_uf, clientes });
     }
     if (ruta === '/cotizaciones' && metodo === 'POST') {
       const r = await cotiz.crear(env, usuario, cuerpo);

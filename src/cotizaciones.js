@@ -293,6 +293,44 @@ export const listar = (env) =>
   buscar(env, 'v_cotizaciones?select=*&order=fecha.desc,numero.desc&limit=200');
 
 /**
+ * Los clientes a los que ya se les cotizó, con sus datos, para no escribirlos
+ * cada vez (03-12-2026). Sale de las cotizaciones mismas —el último RUT,
+ * contacto y correo que se usó con cada nombre— y de la tabla de clientes.
+ *
+ * No se crea un cliente en `clientes` al cotizar, a propósito: esa tabla es la
+ * de facturación, y a quien se le cotiza no siempre termina siendo cliente.
+ * Llenarla con prospectos los haría aparecer en servicios, instalaciones y
+ * órdenes de compra.
+ */
+export async function clientesGuardados(env) {
+  const [cots, clientes] = await Promise.all([
+    buscar(env, 'cotizaciones?select=cliente_nombre,cliente_rut,cliente_contacto,cliente_email'
+      + '&order=creado_en.desc&limit=2000'),
+    buscar(env, 'clientes?select=nombre,rut,contacto,email&activo=is.true'),
+  ]);
+  const clave = (n) => String(n || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const mapa = new Map();
+  const sumar = (nombre, rut, contacto, email) => {
+    const k = clave(nombre);
+    if (!k) return;
+    const c = mapa.get(k) || { nombre: String(nombre).trim(), rut: null, contacto: null, email: null };
+    // Si la vez más reciente se escribió todo en minúsculas, se muestra una
+    // versión con mayúsculas si alguna vez se escribió así.
+    const escrito = String(nombre).trim().replace(/\s+/g, ' ');
+    if (c.nombre === c.nombre.toLowerCase() && escrito !== escrito.toLowerCase()) c.nombre = escrito;
+    // Gana el dato más reciente que no esté vacío: las cotizaciones vienen de
+    // la más nueva a la más vieja, y la tabla de clientes va al final.
+    c.rut ||= rut || null;
+    c.contacto ||= contacto || null;
+    c.email ||= email || null;
+    mapa.set(k, c);
+  };
+  for (const c of cots) sumar(c.cliente_nombre, c.cliente_rut, c.cliente_contacto, c.cliente_email);
+  for (const c of clientes) sumar(c.nombre, c.rut, c.contacto, c.email);
+  return [...mapa.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+}
+
+/**
  * Si la migración de la UF se aplicó. Sin ella la pantalla esconde la moneda y
  * lo dice, y el servidor sigue guardando cotizaciones en pesos sin mandar las
  * dos columnas nuevas: una cotización en pesos no tiene por qué dejar de

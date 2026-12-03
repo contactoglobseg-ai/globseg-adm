@@ -1712,6 +1712,47 @@ const redondearM = (v, moneda) => {
   return Math.round((Number(v) || 0) * f) / f;
 };
 
+/* Los clientes a los que ya se les cotizó (y los de la tabla de clientes),
+   con su último RUT, contacto y correo. Al elegir uno en «Nombre o razón
+   social», esos datos se completan solos. Solo se llenan los campos vacíos o
+   los que se llenaron solos con otro cliente: lo que alguien escribió a mano
+   no se pisa. */
+function cotClientes() {
+  return estado.cotClientes
+    || (estado.catalogos?.clientes || []).map(c => ({ nombre: c.nombre, rut: c.rut, contacto: c.contacto, email: c.email }));
+}
+function conectarClienteGuardado() {
+  const nombre = $("#c-nombre"), nota = $("#c-guardado");
+  const campos = { rut: $("#c-rut"), contacto: $("#c-contacto"), email: $("#c-email") };
+  for (const el of Object.values(campos)) el.addEventListener("input", () => { el.dataset.auto = ""; });
+  const clave = n => String(n || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const revisar = () => {
+    const c = cotClientes().find(x => clave(x.nombre) === clave(nombre.value));
+    if (!c) {
+      // Siguió escribiendo y ya no es ese cliente: se sacan los datos que se
+      // habían puesto solos, para no mandarle a otro el RUT del anterior.
+      for (const el of Object.values(campos)) if (el.dataset.auto === "1") { el.value = ""; el.dataset.auto = ""; }
+      nota.textContent = "";
+      return;
+    }
+    let llenos = 0;
+    for (const [k, el] of Object.entries(campos)) {
+      if (c[k] && (!el.value.trim() || el.dataset.auto === "1")) { el.value = c[k]; el.dataset.auto = "1"; llenos++; }
+      // Este cliente no tiene ese dato: lo que quedó puesto solo era del anterior.
+      else if (!c[k] && el.dataset.auto === "1") { el.value = ""; el.dataset.auto = ""; }
+    }
+    nota.textContent = llenos ? "Cliente guardado: se completaron sus datos." : "";
+  };
+  nombre.addEventListener("change", () => {
+    // Al salir del campo, el nombre queda escrito como está guardado: «copec
+    // flux» pasa a «COPEC FLUX», para que no se armen dos clientes distintos.
+    const c = cotClientes().find(x => clave(x.nombre) === clave(nombre.value));
+    if (c) nombre.value = c.nombre;
+    revisar();
+  });
+  nombre.addEventListener("input", revisar);
+}
+
 function cotizacionNueva() {
   return {
     cliente_nombre: "", cliente_rut: "", cliente_contacto: "", cliente_email: "",
@@ -1736,7 +1777,8 @@ const sumasDe = (items, moneda = "clp") => {
 
 async function pintarCotizaciones() {
   $("#app").innerHTML = `<p class="cargando">Cargando…</p>`;
-  const { cotizaciones, uf, con_uf } = await pedir("/cotizaciones");
+  const { cotizaciones, uf, con_uf, clientes } = await pedir("/cotizaciones");
+  estado.cotClientes = clientes || null;
   estado.uf = uf || null;
   estado.conUF = con_uf !== false;
   $("#app").innerHTML = `
@@ -1799,8 +1841,9 @@ function pintarEditor() {
         <label class="campo" style="grid-column:span 2"><span>Nombre o razón social</span>
           <input id="c-nombre" value="${esc(c.cliente_nombre)}" list="lista-clientes" required></label>
         <datalist id="lista-clientes">
-          ${estado.catalogos.clientes.map(x => `<option value="${esc(x.nombre)}">`).join("")}
+          ${cotClientes().map(x => `<option value="${esc(x.nombre)}">${esc([x.rut, x.contacto].filter(Boolean).join(" · "))}</option>`).join("")}
         </datalist>
+        <p class="nota" id="c-guardado" style="grid-column:span 2;margin:-4px 0 0;min-height:1em"></p>
         <label class="campo"><span>RUT</span>
           <input id="c-rut" value="${esc(c.cliente_rut || "")}" placeholder="76.123.456-7"></label>
         <label class="campo"><span>Contacto</span>
@@ -1885,6 +1928,7 @@ function pintarEditor() {
     </section>`;
 
   $("#volver").onclick = () => ir("cotizaciones");
+  conectarClienteGuardado();
   $("#agregar").onclick = () => { c.items.push({ descripcion: "", unidad: "", cantidad: 1, precio_unitario: 0 }); pintarLineas(); };
   $("#del-tarifario").onchange = ev => {
     const t = estado.catalogos.tarifas.find(x => String(x.id) === ev.target.value);
