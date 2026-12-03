@@ -367,10 +367,21 @@ export const COLUMNAS_NOMINA = [
  * por la palabra «de»: el pago habría salido con el código de otro banco. Si el
  * nombre no calza, la fila sale sin código y se avisa, que es lo peor que puede
  * pasar sin perder plata.
+ *
+ * La única otra forma que se acepta es la sigla que la tabla trae entre
+ * paréntesis, completa: «BCI» o «Banco BCI» en la ficha calzan con «Banco de
+ * Crédito e Inversiones (BCI)». Sigue siendo una igualdad, no un «contiene».
  */
 const simplificar = (s) => String(s ?? '').toLowerCase().normalize('NFD')
-  .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '').replace(/^banco/, '');
-const mismoNombre = (a, b) => !!a && !!b && simplificar(a) === simplificar(b);
+  .replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '').replace(/^banco/, '');
+const sigla = (s) => (String(s ?? '').match(/\(([^)]+)\)\s*$/) || [])[1] || '';
+const mismoNombre = (a, b) => {
+  if (!a || !b) return false;
+  const x = simplificar(a), y = simplificar(b);
+  if (!x || !y) return false;
+  return x === y || (!!sigla(a) && simplificar(sigla(a)) === y)
+    || (!!sigla(b) && simplificar(sigla(b)) === x);
+};
 
 /** Una cuenta se escribe sin puntos, guiones ni espacios, o el banco la rechaza. */
 const cuentaLimpia = (v) => String(v ?? '').replace(/[^0-9]/g, '');
@@ -379,8 +390,110 @@ const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', '
                'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const mesEnPalabras = (mes) => `${MESES[Number(mes.slice(5, 7)) - 1]} ${mes.slice(0, 4)}`;
 
+/** Lo que es igual para toda la nómina: desde dónde se paga y los códigos. */
+async function contextoNomina(env) {
+  const [empresa, bancos] = await Promise.all([
+    buscar(env, 'datos_empresa?select=codigo,valor,por_confirmar').catch(() => []),
+    buscar(env, 'bancos?select=*&activo=is.true&order=orden.asc').catch(() => []),
+  ]);
+  const dato = (c) => empresa.find((d) => d.codigo === c) || null;
+  const avisos = [];
+  const cuentaOrigen = cuentaLimpia(dato('cuenta_origen')?.valor);
+  if (!cuentaOrigen) {
+    avisos.push('Falta la cuenta desde la que se paga. Se escribe en Documentos → '
+      + 'Datos de la empresa, y la nómina sale con esa columna en blanco.');
+  }
+  if (dato('cuenta_origen')?.por_confirmar) avisos.push('La cuenta de origen está sin confirmar.');
+  return { bancos, avisos, cuentaOrigen, bancoOrigen: limpio(dato('banco_origen')?.valor) };
+}
+
 /**
- * Arma la nómina de un mes.
+ * Una persona → una fila de la nómina, o el motivo por el que no entra.
+ * `p` trae lo de la ficha (banco, cuenta, RUT, correo) y el monto a pagar; da
+ * lo mismo si el monto salió de la liquidación de acá o del libro del sistema
+ * contable: las reglas para dejar a alguien fuera son las mismas.
+ */
+function filaNomina(ctx, mes, p) {
+  const monto = Math.round(Number(p.monto || 0));
+  if (monto <= 0) return { motivo: `el líquido quedó en $${monto.toLocaleString('es-CL')}`, tipo: 'monto' };
+  const cuenta = cuentaLimpia(p.cuenta_numero);
+  if (!cuenta) return { motivo: 'no tiene número de cuenta en su ficha', tipo: 'ficha' };
+  if (!p.banco) return { motivo: 'no tiene banco en su ficha', tipo: 'ficha' };
+  const rut = normalizarRut(p.rut_crudo);
+  if (!rut) return { motivo: 'no tiene RUT válido en su ficha', tipo: 'ficha' };
+  // La CuentaRUT es el RUT **sin** dígito verificador. Si en la ficha quedó
+  // escrito con el dígito («19.644.297-9»), la cuenta tiene un número de más y
+  // la transferencia se rechaza o, peor, llega a otra cuenta. No se corrige
+  // sola: se avisa para que se arregle en la ficha.
+  const conDv = rut.replace(/K$/, '');
+  const cuentaConDv = cuenta === conDv && /rut/i.test(String(p.cuenta_tipo ?? ''));
+  if (cuentaConDv) {
+    ctx.avisos.push(`La cuenta RUT de ${p.nombre} está escrita con el dígito verificador `
+      + `(${cuenta}); debería ser ${rut.slice(0, -1)}. Corríjala en su ficha antes de subir la nómina.`);
+  }
+
+  // El código lo pide la nómina salvo que el banco destino sea el mismo con
+  // que se paga. Si no está en la tabla, la fila sale igual con el código en
+  // blanco y se dice: el banco puede recibirla y nosotros no inventamos un
+  // número de tres dígitos.
+  const b = ctx.bancos.find((x) => mismoNombre(x.nombre, p.banco));
+  const mismoBanco = mismoNombre(ctx.bancoOrigen, p.banco);
+  if (!b && !mismoBanco) {
+    ctx.avisos.push(`«${p.banco}» (${p.nombre}) no está en la lista de bancos: la fila sale `
+      + 'sin código de banco destino. Corrija el nombre del banco en su ficha.');
+  } else if (b?.por_confirmar && !mismoBanco) {
+    ctx.avisos.push(`El código de «${b.nombre}» está sin confirmar (${b.codigo}). `
+      + 'Conviene comprobarlo contra la nómina del banco antes de subirla.');
+  }
+
+  return { fila: {
+    cuenta_origen: ctx.cuentaOrigen,
+    moneda_origen: 'CLP',
+    cuenta_destino: cuenta,
+    moneda_destino: 'CLP',
+    banco_destino: mismoBanco ? '' : (b?.codigo || ''),
+    rut: rut.slice(0, -1),            // la nómina lleva el cuerpo, sin dígito verificador
+    nombre: p.nombre,
+    monto,
+    glosa: `Remuneracion ${mesEnPalabras(mes)}`.slice(0, 40),
+    correo: p.correo || '',
+    mensaje: '',
+    glosa_originador: `Sueldo ${mes}`.slice(0, 15),
+    glosa_beneficiario: '',
+    // Para la pantalla, no para el banco. El RUT con puntos y dígito va
+    // aparte porque la columna del banco lleva solo el cuerpo, y en pantalla
+    // «12345678» se lee como un RUT equivocado.
+    _trabajador_id: p.trabajador_id,
+    _rut: formatearRut(rut),
+    _banco: p.banco,
+    _cuenta_tipo: p.cuenta_tipo,
+    _instalacion_id: p.instalacion_id,
+    _estado: p.estado,                 // «borrador» solo si se pidió incluirlos
+    _mismo_banco: mismoBanco,
+    _sin_codigo: !mismoBanco && !b,    // sale con la columna del código vacía
+    _por_confirmar: !mismoBanco && !!b?.por_confirmar,
+    _cuenta_con_dv: cuentaConDv,        // CuentaRUT escrita con el dígito verificador
+    // El código del banco aunque sea el mismo con que se paga: el archivo de
+    // texto de Santander lo lleva (0037 en las cuentas Santander del ejemplo
+    // del banco) y la planilla lo deja vacío.
+    _codigo_banco: b?.codigo || '',
+  } };
+}
+
+const respuestaNomina = (mes, ctx, filas, omitidos, extra = {}) => ({
+  mes,
+  columnas: COLUMNAS_NOMINA,
+  filas,
+  omitidos,
+  avisos: [...new Set(ctx.avisos)],
+  total: filas.reduce((a, f) => a + f.monto, 0),
+  cuenta_origen: ctx.cuentaOrigen,
+  banco_origen: ctx.bancoOrigen,
+  ...extra,
+});
+
+/**
+ * Arma la nómina de un mes con el líquido de las liquidaciones de esta página.
  *
  * Reglas que se niega a saltarse:
  * - **No se paga lo que no está cerrado**, salvo que se pida expresamente. Una
@@ -394,105 +507,104 @@ const mesEnPalabras = (mes) => `${MESES[Number(mes.slice(5, 7)) - 1]} ${mes.slic
  */
 export async function nomina(env, { mes, instalacion_id, incluir_borrador = false }) {
   if (!esMes(mes)) return { error: 'Falta el mes (AAAA-MM)', status: 400 };
-  const { remuneraciones } = await listarMes(env, { mes, instalacion_id });
-  const [empresa, bancos] = await Promise.all([
-    buscar(env, 'datos_empresa?select=codigo,valor,por_confirmar').catch(() => []),
-    buscar(env, 'bancos?select=*&activo=is.true&order=orden.asc').catch(() => []),
+  const [{ remuneraciones }, ctx] = await Promise.all([
+    listarMes(env, { mes, instalacion_id }), contextoNomina(env)]);
+  const filas = [];
+  const omitidos = [];
+  for (const r of remuneraciones) {
+    // `omitidos` lleva además el id para que la pantalla ofrezca abrir la ficha
+    // donde se corrige, y si es un borrador, que no se arregla en la ficha.
+    const base = { quien: `${r.trabajador} (${r.rut || 's/RUT'})`, trabajador_id: r.trabajador_id,
+                   nombre: r.trabajador, instalacion_id: r.instalacion_id };
+    if (r.estado !== 'cerrado' && !incluir_borrador) {
+      omitidos.push({ ...base, motivo: 'su liquidación todavía está en borrador', tipo: 'borrador' });
+      continue;
+    }
+    const x = filaNomina(ctx, mes, { ...r, nombre: r.trabajador, monto: r.liquido });
+    if (x.fila) filas.push(x.fila); else omitidos.push({ ...base, motivo: x.motivo, tipo: x.tipo });
+  }
+  return respuestaNomina(mes, ctx, filas, omitidos, { origen: 'liquidaciones' });
+}
+
+/**
+ * La nómina con el líquido del **Libro de Remuneraciones del sistema contable**
+ * (Remuneraciones → Proceso → Libros de Remuneraciones → Excel).
+ *
+ * El Excel lo lee la pantalla y acá llegan solo RUT, nombre y líquido de cada
+ * fila. El monto manda el libro; el banco, la cuenta y el correo mandan las
+ * fichas de esta página, que es donde se mantienen. Se cruza **por RUT** y
+ * nada más: dos personas con el mismo nombre existen.
+ *
+ * Además de las reglas de siempre:
+ * - Quien viene en el libro y no tiene ficha acá no entra, y se dice.
+ * - Quien tiene la ficha desactivada entra igual —el libro dice que trabajó y
+ *   se le debe—, pero se avisa por si es un error de la ficha.
+ * - Se devuelve quiénes están activos en las fichas y **no** vienen en el
+ *   libro: no se les paga, pero es lo primero que se mira si alguien reclama.
+ */
+export async function nominaDesdeLibro(env, { mes, filas: libro }) {
+  if (!esMes(mes)) return { error: 'Falta el mes (AAAA-MM)', status: 400 };
+  if (!Array.isArray(libro) || !libro.length) {
+    return { error: 'El libro no trae trabajadores', status: 400 };
+  }
+  if (libro.length > 2000) return { error: 'El libro trae demasiadas filas', status: 400 };
+
+  const [trabajadores, ctx] = await Promise.all([
+    buscar(env, 'trabajadores?select=id,rut,nombre,banco,cuenta_tipo,cuenta_numero,email,'
+      + 'activo,instalacion_id&order=id.asc'),
+    contextoNomina(env),
   ]);
-  const dato = (c) => empresa.find((d) => d.codigo === c) || null;
-  const cuentaOrigen = cuentaLimpia(dato('cuenta_origen')?.valor);
-  const bancoOrigen = limpio(dato('banco_origen')?.valor);
+  const porRut = new Map();
+  for (const t of trabajadores) {
+    const r = normalizarRut(t.rut);
+    if (r && !porRut.has(r)) porRut.set(r, t);
+  }
 
   const filas = [];
   const omitidos = [];
-  const avisos = [];
-  if (!cuentaOrigen) {
-    avisos.push('Falta la cuenta desde la que se paga. Se escribe en Documentos → '
-      + 'Datos de la empresa, y la nómina sale con esa columna en blanco.');
-  }
-  if (dato('cuenta_origen')?.por_confirmar) {
-    avisos.push('La cuenta de origen está sin confirmar.');
-  }
-
-  for (const r of remuneraciones) {
-    const quien = `${r.trabajador} (${r.rut || 's/RUT'})`;
-    // `omitir` lleva además el id para que la pantalla ofrezca abrir la ficha
-    // donde se corrige, y si es un borrador, que no se arregla en la ficha.
-    const omitir = (motivo, tipo = 'ficha') => omitidos.push({
-      quien, motivo, tipo, trabajador_id: r.trabajador_id, nombre: r.trabajador,
-      instalacion_id: r.instalacion_id,
-    });
-    if (r.estado !== 'cerrado' && !incluir_borrador) {
-      omitir('su liquidación todavía está en borrador', 'borrador');
+  const vistos = new Set();
+  for (const l of libro) {
+    const rut = normalizarRut(l.rut);
+    const nombreLibro = limpio(l.nombre) || '—';
+    const base = { quien: `${nombreLibro} (${l.rut || 's/RUT'})`, nombre: nombreLibro,
+                   monto: Math.round(Number(l.liquido || 0)) };
+    if (!rut) { omitidos.push({ ...base, motivo: 'el RUT del libro no tiene forma de RUT', tipo: 'libro' }); continue; }
+    if (vistos.has(rut)) {
+      omitidos.push({ ...base, motivo: 'viene dos veces en el libro: se pagó solo la primera', tipo: 'libro' });
       continue;
     }
-    const monto = Math.round(Number(r.liquido || 0));
-    if (monto <= 0) {
-      omitir(`el líquido quedó en $${monto.toLocaleString('es-CL')}`, 'monto');
+    vistos.add(rut);
+    const t = porRut.get(rut);
+    if (!t) {
+      omitidos.push({ ...base, motivo: 'no tiene ficha en esta página (no hay de dónde sacar su cuenta)',
+                      tipo: 'sin_ficha' });
       continue;
     }
-    const cuenta = cuentaLimpia(r.cuenta_numero);
-    if (!cuenta) { omitir('no tiene número de cuenta en su ficha'); continue; }
-    if (!r.banco) { omitir('no tiene banco en su ficha'); continue; }
-    const rut = normalizarRut(r.rut_crudo);
-    if (!rut) { omitir('no tiene RUT válido en su ficha'); continue; }
-
-    // El código lo pide la nómina salvo que el banco destino sea el mismo con
-    // que se paga. Si no está en la tabla, la fila sale igual con el código en
-    // blanco y se dice: el banco puede recibirla y nosotros no inventamos un
-    // número de tres dígitos.
-    const b = bancos.find((x) => mismoNombre(x.nombre, r.banco));
-    const mismoBanco = mismoNombre(bancoOrigen, r.banco);
-    if (!b && !mismoBanco) {
-      avisos.push(`«${r.banco}» (${r.trabajador}) no está en la lista de bancos: la fila sale `
-        + 'sin código de banco destino.');
-    } else if (b?.por_confirmar && !mismoBanco) {
-      avisos.push(`El código de «${b.nombre}» está sin confirmar (${b.codigo}). `
-        + 'Conviene comprobarlo contra la nómina del banco antes de subirla.');
-    }
-
-    filas.push({
-      cuenta_origen: cuentaOrigen,
-      moneda_origen: 'CLP',
-      cuenta_destino: cuenta,
-      moneda_destino: 'CLP',
-      banco_destino: mismoBanco ? '' : (b?.codigo || ''),
-      rut: rut.slice(0, -1),            // la nómina lleva el cuerpo, sin dígito verificador
-      nombre: r.trabajador,
-      monto,
-      glosa: `Remuneracion ${mesEnPalabras(mes)}`.slice(0, 40),
-      correo: r.correo || '',
-      mensaje: '',
-      glosa_originador: `Sueldo ${mes}`.slice(0, 15),
-      glosa_beneficiario: '',
-      // Para la pantalla, no para el banco. El RUT con puntos y dígito va
-      // aparte porque la columna del banco lleva solo el cuerpo, y en pantalla
-      // «12345678» se lee como un RUT equivocado.
-      _trabajador_id: r.trabajador_id,
-      _rut: r.rut,
-      _banco: r.banco,
-      _cuenta_tipo: r.cuenta_tipo,
-      _instalacion_id: r.instalacion_id,
-      _estado: r.estado,                 // «borrador» solo si se pidió incluirlos
-      _mismo_banco: mismoBanco,
-      _sin_codigo: !mismoBanco && !b,    // sale con la columna del código vacía
-      _por_confirmar: !mismoBanco && !!b?.por_confirmar,
-      // El código del banco aunque sea el mismo con que se paga: el archivo de
-      // texto de Santander lleva el campo siempre y la planilla lo deja vacío.
-      _codigo_banco: b?.codigo || '',
+    const conId = { ...base, trabajador_id: t.id, instalacion_id: t.instalacion_id };
+    const x = filaNomina(ctx, mes, {
+      ...t, trabajador_id: t.id, rut_crudo: t.rut, nombre: t.nombre || nombreLibro,
+      correo: t.email, monto: l.liquido, estado: 'cerrado',
     });
+    if (!x.fila) { omitidos.push({ ...conId, motivo: x.motivo, tipo: x.tipo }); continue; }
+    if (t.activo === false) {
+      ctx.avisos.push(`${t.nombre} viene en el libro pero su ficha está desactivada: `
+        + 'se le paga igual. Revise si la ficha es la correcta.');
+    }
+    x.fila._liquido_libro = x.fila.monto;
+    filas.push(x.fila);
   }
 
-  return {
-    mes,
-    columnas: COLUMNAS_NOMINA,
-    filas,
-    omitidos,
-    avisos: [...new Set(avisos)],
-    total: filas.reduce((a, f) => a + f.monto, 0),
-    cuenta_origen: cuentaOrigen,
-    banco_origen: bancoOrigen,
-  };
+  const fueraDelLibro = trabajadores
+    .filter((t) => t.activo !== false && !vistos.has(normalizarRut(t.rut)))
+    .map((t) => ({ trabajador_id: t.id, nombre: t.nombre, rut: t.rut ? formatearRut(t.rut) : null }))
+    .sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es'));
+
+  return respuestaNomina(mes, ctx, filas, omitidos, {
+    origen: 'libro',
+    total_libro: libro.reduce((a, l) => a + Math.round(Number(l.liquido || 0)), 0),
+    personas_libro: libro.length,
+    activos_fuera_del_libro: fueraDelLibro,
+  });
 }
 
 // ----------------------------------------------------------- estados de pago
