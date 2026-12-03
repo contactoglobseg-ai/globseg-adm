@@ -1306,6 +1306,14 @@ async function api(request, env, url, usuario) {
       if (r.error) return error(r.error, r.status);
       return json(r);
     }
+    // La misma nómina con el líquido del Libro de Remuneraciones del sistema
+    // contable. El Excel lo lee la pantalla; acá llegan RUT, nombre y líquido.
+    if (sub === '/nomina/libro' && metodo === 'POST') {
+      if (!conSueldos) return sinSueldos();
+      const r = await pagos.nominaDesdeLibro(env, { mes: cuerpo.mes, filas: cuerpo.filas });
+      if (r.error) return error(r.error, r.status);
+      return json(r);
+    }
 
     // La lista de bancos con su código. Se confirma desde la pantalla, igual
     // que los datos de la empresa: un código errado es una transferencia

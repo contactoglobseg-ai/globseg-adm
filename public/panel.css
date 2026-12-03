@@ -774,3 +774,10 @@ thead .pl-inst{z-index:3}
 .tr-orden{width:auto;flex:none;padding:7px 10px}
 tr.fila--revisar td:first-child{box-shadow:inset 3px 0 0 var(--ambar)}
 tr.fila--revisar td .sello{margin-top:4px}
+/* Transferencias desde el libro del sistema contable (03-12-2026) */
+.tr-monto{width:130px;text-align:right;padding:5px 8px;font-variant-numeric:tabular-nums}
+.tr-monto.ajustado{border-color:var(--ambar);background:var(--ambar-suave)}
+.tr-cuadra{display:grid;grid-template-columns:auto auto;gap:4px 18px;padding:0 16px 14px;margin:0;max-width:520px}
+.tr-cuadra dt{color:var(--texto-2)}
+.tr-cuadra dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.tr-cuadra .tr-cuadra__fin{border-top:1px solid currentColor;padding-top:4px;font-weight:600}
