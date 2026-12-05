@@ -205,7 +205,7 @@ window.VisorPdf = (function () {
    * siéndolo: lo que se ve al marcar es lo que sale impreso.
    */
   function proporcionDe(tipo, ancho) {
-    if (!tipo || tipo === 'firma') return PROPORCION;
+    if (!tipo || tipo === 'firma' || tipo === 'firma_empresa') return PROPORCION;
     // **El alto de un texto no sigue a su ancho.** Si lo siguiera, dos campos
     // tocados a la misma altura pero de distinto ancho —«Nombre» es más largo
     // que «RUT»— saldrían en renglones distintos, porque lo que se guarda es
@@ -217,7 +217,7 @@ window.VisorPdf = (function () {
   /** Alto de un recuadro de texto, en fracción del ANCHO de la hoja. */
   const ALTO_TEXTO = 1 / 40;
 
-  const ROTULOS = { firma: 'Firma', nombre: 'Nombre', rut: 'RUT', fecha: 'Fecha',
+  const ROTULOS = { firma: 'Firma', firma_empresa: 'Firma empresa', nombre: 'Nombre', rut: 'RUT', fecha: 'Fecha',
                     instructor: 'Instructor' };
 
   function marcasDe(papel, pagina, op) {
