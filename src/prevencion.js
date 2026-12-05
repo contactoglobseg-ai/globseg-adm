@@ -210,7 +210,9 @@ export async function enviar(env, quien, { bytes, nombre }, datos) {
   // documento guardado, lo que ya se firmó tiene que seguir sellándose donde
   // se firmó. Mismo criterio que el cuerpo de un contrato.
   const conEmpresa = llevaEmpresa(tipo.codigo);
-  const posiciones = !conEmpresa && guardado && Array.isArray(guardado.firmas) && guardado.firmas.length
+  // También para contrato y anexo: con «firma_empresa» marcada, cada firma va
+  // en su casilla. Sin puntos marcados sigue la franja al pie, como antes.
+  const posiciones = guardado && Array.isArray(guardado.firmas) && guardado.firmas.length
     ? guardado.firmas : null;
   if (conEmpresa) {
     // Sin su migración la plantilla no existe y la inserción fallaría con un
@@ -572,7 +574,10 @@ export const guardados = (env, { incluirBajas } = {}) =>
  * devuelve— y dibujar una inventada sería poner un dato falso dentro de un
  * documento firmado. Esa casilla se llena en terreno, en papel.
  */
-export const TIPOS_PUNTO = ['firma', 'nombre', 'rut', 'fecha', 'instructor'];
+// «firma_empresa» (04-12-2026): la casilla del empleador en un contrato o un
+// anexo que se sube en PDF. Sin ella la firma de José Garrido salía solo en la
+// franja de abajo, y el contrato quedaba con la raya «FIRMA EMPLEADOR» vacía.
+export const TIPOS_PUNTO = ['firma', 'firma_empresa', 'nombre', 'rut', 'fecha', 'instructor'];
 
 export function revisarFirmas(valor, paginas) {
   if (valor === undefined || valor === null) return { firmas: null };

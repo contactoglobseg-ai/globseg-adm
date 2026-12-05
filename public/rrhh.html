@@ -5597,6 +5597,7 @@ async function guardarEnBiblioteca() {
  */
 const TIPOS_PUNTO = [
   { codigo: "firma",  nombre: "Firma" },
+  { codigo: "firma_empresa", nombre: "Firma empresa" },
   { codigo: "nombre", nombre: "Nombre" },
   { codigo: "rut",    nombre: "RUT" },
   { codigo: "fecha",  nombre: "Fecha" },
@@ -5604,6 +5605,8 @@ const TIPOS_PUNTO = [
 ];
 const TIPO_PUNTO_AYUDA = {
   firma:  "El trazo que dibujó la persona con el dedo.",
+  firma_empresa: "La firma de la empresa (representante legal), en la casilla del "
+    + "empleador de un contrato o anexo.",
   nombre: "El nombre completo con que se firmó, no el de la ficha de hoy.",
   rut:    "El RUT con que se firmó, con puntos y guion.",
   fecha:  "El día en que se firmó, del reloj del servidor, como 09/11/2026.",
@@ -7060,7 +7063,7 @@ async function sellarEnLosPuntos(d, bytesOriginal, puntos, op) {
   // El recuadro lleva la primera firma, que en prevención es la del
   // trabajador: es la que el documento pide en ese lugar. Las demás, si las
   // hubiera, salen completas en la hoja de registro.
-  const firma = firmas.find(f => f.rol === "trabajador") || firmas[0];
+  const firmaTrab = firmas.find(f => f.rol === "trabajador");
   const hojas = pdf.getPages();
 
   // Si el documento tiene su propia casilla para el nombre —como la línea
@@ -7073,6 +7076,13 @@ async function sellarEnLosPuntos(d, bytesOriginal, puntos, op) {
     const hoja = hojas[Number(m.pagina) - 1];
     if (!hoja) continue;                       // una hoja que ya no existe no bota el PDF
     const tipo = m.tipo || "firma";
+    // Cada casilla con la firma que le toca: la del empleador lleva la de la
+    // empresa; las demás, la del trabajador. Si esa parte aún no firmó, la
+    // casilla queda en blanco en vez de llevar la firma del otro.
+    const firma = tipo === "firma_empresa"
+      ? firmas.find(f => f.rol !== "trabajador")
+      : (firmaTrab || firmas[0]);
+    const esFirma = tipo === "firma" || tipo === "firma_empresa";
     const { width, height } = hoja.getSize();
     const ancho = Math.max(0.05, Math.min(0.6, Number(m.ancho) || 0.22)) * width;
     // Los mismos números que el marcador dibuja en pantalla (VisorPdf.proporcionDe):
@@ -7081,14 +7091,14 @@ async function sellarEnLosPuntos(d, bytesOriginal, puntos, op) {
     // recuadro—, así que dos campos tocados a la misma altura salen en el
     // mismo renglón aunque uno sea más ancho que el otro. Mismo número que
     // VisorPdf.ALTO_TEXTO: lo que se ve al marcar es lo que sale impreso.
-    const alto = tipo !== "firma" ? width / 40
+    const alto = !esFirma ? width / 40
       : firma && firma.img ? ancho / (firma.img.width / firma.img.height)
       : ancho / 3;
     const x = Math.max(0, Math.min(width - ancho, Number(m.x) * width));
     // De «desde arriba» a «desde abajo», que es como mide pdf-lib.
     const y = Math.max(0, Math.min(height - alto, height - (Number(m.y) * height) - alto));
 
-    if (tipo !== "firma") {
+    if (!esFirma) {
       // Los datos que el sistema ya tiene congelados en el documento, escritos
       // donde el papel los pide. Salen de la firma —el nombre y el RUT con que
       // se firmó— y no de la ficha de hoy: si mañana alguien corrige el RUT,
