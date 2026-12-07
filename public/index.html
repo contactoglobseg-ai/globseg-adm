@@ -5838,6 +5838,303 @@ async function coSubir(id, archivo) {
   return c;
 }
 
+/* ===================================================== registros: clientes y proveedores
+
+   Dos hojas con la misma pantalla (07-12-2026): la lista, el formulario para
+   crear o corregir, y la importación de la lista del sistema contable (Excel,
+   CSV o pegado desde la planilla). Las reglas —RUT válido y sin repetir, no
+   pisar lo que ya se corrigió— las hace cumplir el servidor (src/maestros.js). */
+
+const MA = { tipo: "clientes", datos: {}, buscar: "", mostrar: "activos", form: null, importar: null, aviso: null };
+const MA_TXT = {
+  clientes:    { uno: "cliente",   titulo: "Clientes",    nuevo: "Nuevo cliente" },
+  proveedores: { uno: "proveedor", titulo: "Proveedores", nuevo: "Nuevo proveedor" },
+};
+const MA_CAMPOS = [
+  ["nombre", "Razón social"], ["rut", "RUT"], ["giro", "Giro"], ["contacto", "Contacto"],
+  ["telefono", "Teléfono"], ["email", "Correo"], ["condicion_pago", "Condición de pago"],
+];
+/* Cómo se llaman las columnas en las planillas que suelen llegar. Se compara
+   sin tildes, sin mayúsculas y sin puntos. */
+const MA_SINONIMOS = {
+  nombre: ["razon social", "nombre", "razon", "cliente", "proveedor", "auxiliar", "nombre auxiliar", "descripcion", "nombre o razon social"],
+  rut: ["rut", "r u t", "rut auxiliar", "rut cliente", "rut proveedor", "identificador", "rut/dni"],
+  giro: ["giro", "actividad", "actividad economica"],
+  contacto: ["contacto", "nombre contacto", "persona de contacto"],
+  telefono: ["telefono", "fono", "celular", "telefonos"],
+  email: ["email", "correo", "e-mail", "mail", "correo electronico"],
+  condicion_pago: ["condicion de pago", "condicion pago", "condicion", "plazo", "forma de pago", "plazo de pago"],
+};
+const maNorm = s => sinTildes(String(s ?? "")).toLowerCase().replace(/[.:_]/g, " ").replace(/\s+/g, " ").trim();
+
+async function pintarClientes() { MA.tipo = "clientes"; await maCargar(); }
+async function pintarProveedores() { MA.tipo = "proveedores"; await maCargar(); }
+
+async function maCargar(aviso_) {
+  const t = MA_TXT[MA.tipo];
+  MA.aviso = aviso_ || null;
+  try {
+    MA.datos[MA.tipo] = await pedir(`/maestros/${MA.tipo}`);
+  } catch (e) {
+    $("#app").innerHTML = `<section class="caja"><div class="caja__tit"><h2>${t.titulo}</h2></div>
+      ${aviso("mal", "No se pudo abrir. ", e.message)}</section>`;
+    return;
+  }
+  maPintar();
+}
+
+function maPintar() {
+  const t = MA_TXT[MA.tipo], todos = MA.datos[MA.tipo].registros;
+  const q = maNorm(MA.buscar), qRut = MA.buscar.replace(/[^0-9kK]/g, "").toUpperCase();
+  const lista = todos.filter(r =>
+    (MA.mostrar === "todos" || (MA.mostrar === "activos" ? r.activo !== false : r.activo === false))
+    && (!q || maNorm([r.nombre, r.giro, r.contacto, r.email].join(" ")).includes(q)
+        || (qRut.length >= 3 && String(r.rut || "").replace(/[^0-9kK]/g, "").toUpperCase().includes(qRut))));
+  const activos = todos.filter(r => r.activo !== false);
+  const sinRut = activos.filter(r => !r.rut).length;
+
+  $("#app").innerHTML = `
+    ${MA.aviso ? aviso(MA.aviso[0], MA.aviso[1], MA.aviso[2] || "") : ""}
+    <dl class="resumen">
+      <div class="ficha"><dt>${t.titulo} activos</dt><dd class="num">${activos.length}</dd>
+        <small>${todos.length - activos.length} desactivados</small></div>
+      <div class="ficha ${sinRut ? "ficha--ojo" : ""}"><dt>Sin RUT</dt><dd class="num">${sinRut}</dd>
+        <small>${sinRut ? "Complételo para poder emitirles documentos" : "Todos tienen RUT"}</small></div>
+    </dl>
+    ${MA.form ? maFormulario() : ""}
+    ${MA.importar ? maImportador() : ""}
+    <section class="caja">
+      <div class="caja__tit"><h2>${t.titulo}</h2>
+        <span class="nota">${lista.length} de ${todos.length}</span>
+        <button class="bt bt--fino bt--chico" type="button" id="ma-imp">Importar lista</button>
+        <button class="bt bt--chico" type="button" id="ma-nuevo">${t.nuevo}</button></div>
+      <div class="rejilla" style="padding-bottom:4px">
+        <label class="campo" style="grid-column:span 2"><span>Buscar</span>
+          <input type="search" id="ma-buscar" value="${esc(MA.buscar)}" autocomplete="off"
+            placeholder="Razón social, RUT, giro, contacto o correo"></label>
+        <label class="campo"><span>Mostrar</span><select id="ma-mostrar">
+          <option value="activos"${MA.mostrar === "activos" ? " selected" : ""}>Activos</option>
+          <option value="inactivos"${MA.mostrar === "inactivos" ? " selected" : ""}>Desactivados</option>
+          <option value="todos"${MA.mostrar === "todos" ? " selected" : ""}>Todos</option>
+        </select></label>
+      </div>
+      ${lista.length ? `<div class="desliza"><table><thead><tr>
+          <th>Razón social</th><th>RUT</th><th>Giro</th><th>Contacto</th><th>Condición de pago</th><th></th></tr></thead><tbody>
+        ${lista.map(r => `<tr${r.activo === false ? ' style="opacity:.55"' : ""}>
+          <td><b>${esc(r.nombre)}</b>${r.activo === false ? ' <span class="sello e-en_curso">Desactivado</span>' : ""}</td>
+          <td style="white-space:nowrap">${r.rut ? esc(r.rut) : '<span class="sello e-solicitar_oc">Falta</span>'}</td>
+          <td>${esc(r.giro || "—")}</td>
+          <td>${esc(r.contacto || "—")}${r.telefono ? `<br><small style="color:var(--texto-3)">${esc(r.telefono)}</small>` : ""}${
+            r.email ? `<br><small style="color:var(--texto-3)">${esc(r.email)}</small>` : ""}</td>
+          <td>${esc(r.condicion_pago || "—")}</td>
+          <td style="white-space:nowrap"><button class="bt bt--fino bt--chico" type="button" data-ma-editar="${r.id}">Editar</button></td></tr>`).join("")}
+        </tbody></table></div>`
+        : `<p class="vacio">${todos.length ? "Ninguno calza con la búsqueda." : `Todavía no hay ${t.titulo.toLowerCase()}. Créelos uno a uno o importe la lista del sistema contable.`}</p>`}
+    </section>`;
+  maConectar();
+}
+
+function maFormulario() {
+  const t = MA_TXT[MA.tipo];
+  const r = MA.form === "nuevo" ? {} : MA.datos[MA.tipo].registros.find(x => x.id === MA.form) || {};
+  const v = k => esc(r[k] ?? "");
+  return `<section class="caja">
+    <div class="caja__tit"><h2>${r.id ? `Editar ${esc(r.nombre)}` : t.nuevo}</h2>
+      <span class="nota">El RUT se revisa con su dígito verificador y no puede repetirse.</span></div>
+    <form id="ma-form" autocomplete="off">
+      <div class="rejilla">
+        <label class="campo"><span>RUT</span><input name="rut" value="${v("rut")}" placeholder="76.123.456-7"></label>
+        <label class="campo" style="grid-column:span 2"><span>Razón social *</span><input name="nombre" required value="${v("nombre")}"></label>
+        <label class="campo" style="grid-column:span 2"><span>Giro</span><input name="giro" value="${v("giro")}"></label>
+        <label class="campo"><span>Contacto</span><input name="contacto" value="${v("contacto")}"></label>
+        <label class="campo"><span>Teléfono</span><input name="telefono" value="${v("telefono")}" inputmode="tel"></label>
+        <label class="campo"><span>Correo</span><input name="email" type="email" value="${v("email")}"></label>
+        <label class="campo"><span>Condición de pago habitual</span>
+          <input name="condicion_pago" list="ma-condiciones" value="${v("condicion_pago")}" placeholder="Contado, 15 días, 30 días…">
+          <datalist id="ma-condiciones"><option value="Contado"><option value="15 días"><option value="30 días"></datalist></label>
+      </div>
+      <div class="pie-form">
+        <button class="bt" type="submit">${r.id ? "Guardar cambios" : `Crear ${t.uno}`}</button>
+        <button class="bt bt--fino" type="button" id="ma-cancelar">Cancelar</button>
+        ${r.id ? `<button class="bt bt--fino" type="button" id="ma-activo">${r.activo === false ? "Reactivar" : "Desactivar"}</button>` : ""}
+        <span class="mensaje" id="ma-m-form"></span>
+      </div>
+    </form></section>`;
+}
+
+function maImportador() {
+  const t = MA_TXT[MA.tipo], im = MA.importar;
+  const filas = im.filas || [];
+  const mapeadas = im.encabezados ? maMapear(filas, im) : [];
+  const validas = mapeadas.filter(f => f.nombre);
+  return `<section class="caja">
+    <div class="caja__tit"><h2>Importar ${t.titulo.toLowerCase()}</h2>
+      <span class="nota">Lo que ya está se completa sin pisar lo corregido; lo nuevo se crea.</span></div>
+    ${im.resultado ? `<div style="padding:16px 16px 0">${aviso(im.resultado.errores.length ? "ojo" : "bien",
+        `${im.resultado.creados} nuevos, ${im.resultado.completados} completados, ${im.resultado.iguales} ya estaban. `,
+        im.resultado.errores.length ? `${im.resultado.errores.length} filas no se cargaron (abajo el motivo).` : "")}</div>
+      ${im.resultado.errores.length ? `<div class="desliza"><table><thead><tr><th>Fila</th><th>Razón social</th><th>Motivo</th></tr></thead><tbody>
+        ${im.resultado.errores.slice(0, 200).map(e => `<tr><td>${e.fila ?? "—"}</td><td>${esc(e.nombre)}</td><td>${esc(e.error)}</td></tr>`).join("")}
+        </tbody></table></div>` : ""}` : ""}
+    <div class="rejilla">
+      <label class="campo" style="grid-column:span 2"><span>Archivo exportado del sistema contable (Excel o CSV)</span>
+        <input type="file" id="ma-archivo" accept=".xlsx,.xls,.csv,.txt"></label>
+      <label class="campo" style="grid-column:1/-1"><span>…o pegue aquí las filas copiadas desde la planilla, con su fila de títulos</span>
+        <textarea id="ma-pegado" rows="4" placeholder="RUT&#9;Razón social&#9;Giro&#9;Correo"></textarea></label>
+    </div>
+    ${im.encabezados ? `
+      <div class="caja__tit" style="border-top:1px solid var(--borde-suave)"><h2 style="font-size:1rem">Columnas</h2>
+        <span class="nota">${filas.length} filas leídas · ${validas.length} con razón social</span></div>
+      <div class="rejilla">
+        ${MA_CAMPOS.map(([k, rot]) => `<label class="campo"><span>${rot}${k === "nombre" ? " *" : ""}</span>
+          <select data-ma-col="${k}"><option value="">— No viene —</option>
+            ${im.encabezados.map((h, i) => `<option value="${i}"${im.mapa[k] === i ? " selected" : ""}>${esc(h || `Columna ${i + 1}`)}</option>`).join("")}
+          </select></label>`).join("")}
+      </div>
+      ${validas.length ? `<div class="desliza"><table><thead><tr>${MA_CAMPOS.map(([, r]) => `<th>${r}</th>`).join("")}</tr></thead><tbody>
+        ${validas.slice(0, 8).map(f => `<tr>${MA_CAMPOS.map(([k]) => `<td>${esc(f[k] || "")}</td>`).join("")}</tr>`).join("")}
+        </tbody></table></div>
+        <p style="padding:0 16px;color:var(--texto-3);font-size:.8rem">${validas.length > 8 ? `Muestra de 8 de ${validas.length}.` : ""}</p>` : ""}` : ""}
+    <div class="pie-form">
+      ${validas.length ? `<button class="bt" type="button" id="ma-cargar">Importar ${validas.length} ${validas.length === 1 ? t.uno : t.titulo.toLowerCase()}</button>` : ""}
+      <button class="bt bt--fino" type="button" id="ma-imp-cerrar">Cerrar</button>
+      <span class="mensaje" id="ma-m-imp"></span>
+    </div>
+  </section>`;
+}
+
+/** Busca la fila de títulos (la primera que tenga una columna reconocible) y adivina las columnas. */
+function maLeerTabla(aoa) {
+  const filas = aoa.filter(f => f.some(c => String(c ?? "").trim()));
+  let fila = filas.findIndex(f => f.some(c => MA_SINONIMOS.rut.includes(maNorm(c)))
+                              || f.some(c => MA_SINONIMOS.nombre.includes(maNorm(c))));
+  if (fila < 0) fila = 0;
+  const encabezados = filas[fila].map(c => String(c ?? "").trim());
+  const mapa = {};
+  for (const [k, sin] of Object.entries(MA_SINONIMOS)) {
+    let i = encabezados.findIndex(h => sin.includes(maNorm(h)));
+    if (i < 0) i = encabezados.findIndex(h => sin.some(s => s.length > 3 && maNorm(h).includes(s)));
+    if (i >= 0 && !Object.values(mapa).includes(i)) mapa[k] = i;
+  }
+  return { encabezados, mapa, filas: filas.slice(fila + 1) };
+}
+
+function maMapear(filas, im) {
+  return filas.map(f => Object.fromEntries(MA_CAMPOS.map(([k]) =>
+    [k, im.mapa[k] != null ? String(f[im.mapa[k]] ?? "").trim() : ""])));
+}
+
+/** CSV o texto pegado: separa por tabulador, punto y coma o coma, el que más aparezca. */
+function maPartirTexto(texto) {
+  const lineas = texto.replace(/\r/g, "").split("\n").filter(l => l.trim());
+  const muestra = lineas.slice(0, 5).join("\n");
+  const sep = ["\t", ";", ","].sort((a, b) => muestra.split(b).length - muestra.split(a).length)[0];
+  return lineas.map(l => {
+    const out = []; let c = "", com = false;
+    for (let i = 0; i < l.length; i++) {
+      const ch = l[i];
+      if (ch === '"') { if (com && l[i + 1] === '"') { c += '"'; i++; } else com = !com; }
+      else if (ch === sep && !com) { out.push(c); c = ""; }
+      else c += ch;
+    }
+    out.push(c);
+    return out;
+  });
+}
+
+function maConectar() {
+  const busca = $("#ma-buscar");
+  busca.oninput = () => {
+    MA.buscar = busca.value;
+    clearTimeout(busca._t);
+    busca._t = setTimeout(() => {
+      const donde = busca.selectionStart;
+      maPintar();
+      const nuevo = $("#ma-buscar"); nuevo.focus(); nuevo.setSelectionRange(donde, donde);
+    }, 200);
+  };
+  $("#ma-mostrar").onchange = e => { MA.mostrar = e.target.value; maPintar(); };
+  $("#ma-nuevo").onclick = () => { MA.form = "nuevo"; MA.importar = null; MA.aviso = null; maPintar(); window.scrollTo(0, 0); };
+  $("#ma-imp").onclick = () => { MA.importar = {}; MA.form = null; MA.aviso = null; maPintar(); window.scrollTo(0, 0); };
+  for (const b of document.querySelectorAll("[data-ma-editar]")) b.onclick = () => {
+    MA.form = Number(b.dataset.maEditar); MA.importar = null; MA.aviso = null; maPintar(); window.scrollTo(0, 0);
+  };
+
+  const f = $("#ma-form");
+  if (f) {
+    const t = MA_TXT[MA.tipo], id = MA.form === "nuevo" ? null : MA.form;
+    $("#ma-cancelar").onclick = () => { MA.form = null; maPintar(); };
+    const rut = f.elements.rut;
+    rut.onblur = () => { if (rut.value.replace(/[^0-9kK]/g, "").length >= 7) rut.value = rutLindo(rut.value); };
+    f.onsubmit = async ev => {
+      ev.preventDefault();
+      const m = $("#ma-m-form"), bt = f.querySelector("button[type=submit]");
+      const c = Object.fromEntries(new FormData(f));
+      decir(m, "Guardando…"); bt.disabled = true;
+      try {
+        const r = await pedir(id ? `/maestros/${MA.tipo}/${id}` : `/maestros/${MA.tipo}`,
+          { method: id ? "PATCH" : "POST", body: JSON.stringify(c) });
+        MA.form = null;
+        await maCargar(["bien", id ? "Cambios guardados. " : `${t.uno[0].toUpperCase() + t.uno.slice(1)} creado: `, id ? "" : r.registro.nombre]);
+      } catch (e) { decir(m, e.message, "error"); bt.disabled = false; }
+    };
+    const act = $("#ma-activo");
+    if (act) act.onclick = async () => {
+      const r = MA.datos[MA.tipo].registros.find(x => x.id === id);
+      try {
+        await pedir(`/maestros/${MA.tipo}/${id}`, { method: "PATCH", body: JSON.stringify({ activo: r.activo === false }) });
+        MA.form = null;
+        await maCargar(["bien", r.activo === false ? "Reactivado. " : "Desactivado. ", "No se borra: sigue en sus documentos anteriores."]);
+      } catch (e) { decir($("#ma-m-form"), e.message, "error"); }
+    };
+  }
+
+  if (!MA.importar) return;
+  const m = $("#ma-m-imp");
+  $("#ma-imp-cerrar").onclick = () => { MA.importar = null; maPintar(); };
+  const cargarAoa = aoa => {
+    if (!aoa.length) { decir(m, "No se encontraron filas", "error"); return; }
+    MA.importar = { ...maLeerTabla(aoa) };
+    maPintar();
+  };
+  $("#ma-archivo").onchange = async e => {
+    const a = e.target.files[0];
+    if (!a) return;
+    decir(m, "Leyendo…");
+    try {
+      if (/\.(csv|txt)$/i.test(a.name)) {
+        const buf = await a.arrayBuffer();
+        let txt = new TextDecoder("utf-8").decode(buf);
+        if (txt.includes("�")) txt = new TextDecoder("windows-1252").decode(buf);
+        cargarAoa(maPartirTexto(txt));
+      } else {
+        await cargarScript(SHEETJS, "el lector de Excel");
+        const libro = window.XLSX.read(await a.arrayBuffer(), { type: "array" });
+        const hoja = libro.Sheets[libro.SheetNames[0]];
+        cargarAoa(window.XLSX.utils.sheet_to_json(hoja, { header: 1, raw: false, defval: "" }));
+      }
+    } catch (err) { decir(m, "No se pudo leer el archivo: " + err.message, "error"); }
+  };
+  $("#ma-pegado").onchange = e => { if (e.target.value.trim()) cargarAoa(maPartirTexto(e.target.value)); };
+  for (const s of document.querySelectorAll("[data-ma-col]")) s.onchange = () => {
+    const k = s.dataset.maCol, v = s.value === "" ? null : Number(s.value);
+    for (const [kk, vv] of Object.entries(MA.importar.mapa)) if (vv === v && kk !== k) delete MA.importar.mapa[kk];
+    if (v == null) delete MA.importar.mapa[k]; else MA.importar.mapa[k] = v;
+    maPintar();
+  };
+  const bt = $("#ma-cargar");
+  if (bt) bt.onclick = async () => {
+    const filas = maMapear(MA.importar.filas, MA.importar).filter(x => x.nombre);
+    decir(m, `Importando ${filas.length}…`); bt.disabled = true;
+    try {
+      const r = await pedir(`/maestros/${MA.tipo}/importar`, { method: "POST", body: JSON.stringify({ filas }) });
+      MA.datos[MA.tipo] = await pedir(`/maestros/${MA.tipo}`);
+      MA.importar = { resultado: r };
+      maPintar();
+    } catch (e) { decir(m, e.message, "error"); bt.disabled = false; }
+  };
+}
+
 const VISTAS = {
   /* La portada la ve toda cuenta de oficina: lo que muestra adentro se filtra
      por permiso. Va con la lista de módulos de oficina y no sin módulo, para
@@ -5859,6 +6156,11 @@ const VISTAS = {
   rotacion: { rotulo: "Rotación", pintar: pintarRotacion, modulo: "personal" },
   planilla: { rotulo: "Planilla de turnos", pintar: pintarPlanilla, modulo: "planilla" },
   compras: { rotulo: "Órdenes de compra", pintar: pintarCompras, modulo: "compras" },
+  clientes: { rotulo: "Clientes", pintar: pintarClientes, modulo: "maestros" },
+  /* La nota de venta es su propia página (public/notas-venta.html): arma el PDF
+     en el navegador y usa la misma sesión. Desde acá solo se abre. */
+  notas: { rotulo: "Notas de venta", pintar: () => { location.href = "/notas-venta"; }, modulo: "facturacion" },
+  proveedores: { rotulo: "Proveedores", pintar: pintarProveedores, modulo: "maestros" },
   trabajadores: { rotulo: "Trabajadores", pintar: pintarTrabajadores, modulo: "personal" },
   libro: { rotulo: "Asistencia", pintar: pintarLibro, modulo: "personal" },
   bitacora: { rotulo: "Bitácora", pintar: pintarBitacora, modulo: "facturacion" },
@@ -5895,10 +6197,11 @@ const VISTAS = {
    sección que la cuenta pueda ver. */
 const GRUPOS = [
   { rotulo: "Espacio de trabajo", vistas: ["inicio", "tareas"] },
-  { rotulo: "Cobranza",    vistas: ["panel", "calendario", "pagos", "bitacora"] },
+  { rotulo: "Cobranza",    vistas: ["panel", "calendario", "notas", "pagos", "bitacora"] },
   { rotulo: "Comercial",   vistas: ["contactos", "cotizaciones"] },
   { rotulo: "Operaciones", vistas: ["planilla", "servicio", "instalaciones", "extra", "rotacion", "libro", "trabajadores"] },
   { rotulo: "Compras",     vistas: ["compras"] },
+  { rotulo: "Registros",   vistas: ["clientes", "proveedores"] },
   { rotulo: "Sistema",     vistas: ["usuarios"] },
 ];
 

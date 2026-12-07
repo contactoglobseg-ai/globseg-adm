@@ -53,6 +53,8 @@ export const MODULOS = [
     abre: 'La tabla semanal donde se arrastra a los guardias: qué instalación cubre cada uno, cada día, de día y de noche.' },
   { codigo: 'compras', rotulo: 'Órdenes de compra', corto: 'Compras',
     abre: 'Las órdenes de compra emitidas a proveedores (las aprueban José o Joaquín) y las recibidas de clientes, con su PDF y sus facturas.' },
+  { codigo: 'maestros', rotulo: 'Clientes y proveedores', corto: 'Registros',
+    abre: 'Las hojas de clientes y de proveedores: crearlos, corregirlos, desactivarlos e importar la lista del sistema contable.' },
 ];
 
 export const CODIGOS = MODULOS.map((m) => m.codigo);
