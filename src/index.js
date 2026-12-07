@@ -33,6 +33,7 @@ import * as alertas from './alertas.js';
 import * as mandante from './mandante.js';
 import * as tareas from './tareas.js';
 import * as compras from './compras.js';
+import * as maestros from './maestros.js';
 import { redireccionHttps, cabecerasSeguridad, conCabeceras, soloHttps }
   from './seguridad.js';
 import { ipDe, huellaDe, revisarLimite, limpiarHuellas, MENSAJES as MENSAJES_LIMITE,
@@ -377,7 +378,10 @@ async function api(request, env, url, usuario) {
     const [tarifas, instalaciones, clientes] = await Promise.all([
       buscar(env, 'tarifas?select=*&activo=is.true&order=grupo.asc,precio.asc'),
       buscar(env, 'v_instalaciones?select=id,nombre,comuna,cliente&activa=is.true&order=nombre.asc'),
-      buscar(env, 'clientes?select=id,nombre,rut,contacto,email&activo=is.true&order=nombre.asc'),
+      // select=* y no la lista de columnas: así trae giro, teléfono y condición
+      // de pago cuando la migración de Registros está aplicada, y no se cae
+      // cuando todavía no lo está.
+      buscar(env, 'clientes?select=*&activo=is.true&order=nombre.asc'),
     ]);
     return json({ tarifas, instalaciones, clientes });
   }
@@ -1521,6 +1525,38 @@ async function api(request, env, url, usuario) {
         'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY',
         'cache-control': 'no-store, private', ...soloHttps(),
       } });
+    }
+    return error('Ruta no encontrada', 404);
+  }
+
+  /**
+   * Registros: clientes y proveedores (07-12-2026). Los abre el permiso
+   * `maestros`, que se reparte en Sistema → Usuarios. La nota de venta crea
+   * al cliente que no esté con /maestros/clientes/desde-nota, para lo que
+   * basta facturación. Ver src/maestros.js.
+   */
+  if (ruta.startsWith('/maestros/')) {
+    const resp = (r, ok = 200) => (r.error ? error(r.error, r.status) : json(r, ok));
+    const yo = usuario.usuario;
+    if (!(await maestros.tablaLista(env))) {
+      return json({ sin_migracion: true, migracion: maestros.MIGRACION,
+                    aviso: `Falta aplicar la migración ${maestros.MIGRACION} en Supabase.` }, 503);
+    }
+    if (ruta === '/maestros/clientes/desde-nota' && metodo === 'POST') {
+      if (!puede(usuario, 'facturacion') && !puede(usuario, 'maestros')) {
+        return error('Sin acceso a este módulo', 403);
+      }
+      return resp(await maestros.crearDesdeNota(env, yo, cuerpo));
+    }
+    if (!puede(usuario, 'maestros')) return error('Sin acceso a este módulo', 403);
+    const mM = ruta.match(/^\/maestros\/(clientes|proveedores)(?:\/(\d+|importar))?$/);
+    if (!mM) return error('Ruta no encontrada', 404);
+    const [, tipo, resto] = mM;
+    if (!resto && metodo === 'GET') return json(await maestros.listar(env, tipo));
+    if (!resto && metodo === 'POST') return resp(await maestros.crear(env, yo, tipo, cuerpo), 201);
+    if (resto === 'importar' && metodo === 'POST') return resp(await maestros.importar(env, yo, tipo, cuerpo.filas));
+    if (resto && resto !== 'importar' && metodo === 'PATCH') {
+      return resp(await maestros.editar(env, yo, tipo, Number(resto), cuerpo));
     }
     return error('Ruta no encontrada', 404);
   }
