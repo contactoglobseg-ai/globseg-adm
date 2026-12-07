@@ -453,8 +453,52 @@ function ir(vista) {
     });
 }
 
+/* Los cuatro guardias de la entrada. Están firmes mientras se escribe; cuando el
+   servidor acepta el usuario y la clave saludan los cuatro a la vez, y si la
+   rechaza mueven la cabeza. Cada uno es su propio <svg> para que los giros del
+   brazo se definan en las coordenadas del dibujo (hombro 32,58 y codo 30,84)
+   desde panel.css, sin depender de dónde quede en la fila. */
+const GUARDIA = `<svg class="guardia" viewBox="0 0 100 186" aria-hidden="true" focusable="false">
+  <path class="gd-o" d="M37.5 116 L37 176 L49.5 176 L50 124 L50.5 176 L63 176 L62.5 116 Z"/>
+  <path class="gd-o" d="M36 176 L49.5 176 L49.5 182 L32 182 Q32 177 36 176 Z"/>
+  <path class="gd-o" d="M64 176 L50.5 176 L50.5 182 L68 182 Q68 177 64 176 Z"/>
+  <rect class="gd-o" x="46" y="45" width="8" height="10"/>
+  <path class="gd-o" d="M31 56 Q50 50 69 56 L67 116 L33 116 Z"/>
+  <path class="gd-corbata" d="M48.4 60 L51.6 60 L53.4 96 L50 100 L46.6 96 Z"/>
+  <path class="gd-o" d="M44 52 L50 60 L45 63.5 Z"/><path class="gd-o" d="M56 52 L50 60 L55 63.5 Z"/>
+  <rect class="gd-o" x="37" y="71" width="9" height="10" rx="1"/><path class="gd-l" d="M37 74 H46"/>
+  <rect class="gd-o" x="54" y="71" width="9" height="10" rx="1"/><path class="gd-l" d="M54 74 H63"/>
+  <path class="gd-parche" d="M55 61.5 h7 v4.6 l-3.5 2.9 l-3.5 -2.9 Z"/>
+  <rect class="gd-presilla" x="30" y="53.5" width="10" height="4.5" rx="1"/>
+  <rect class="gd-presilla" x="60" y="53.5" width="10" height="4.5" rx="1"/>
+  <rect class="gd-cinto" x="33" y="110" width="34" height="6"/><rect class="gd-o" x="46.5" y="110.5" width="7" height="5" rx="1"/>
+  <path class="gd-manga" d="M68 58 L70 86 L70 107"/><path class="gd-manga-in" d="M68 58 L70 86 L70 107"/>
+  <path class="gd-l" d="M65.5 104 H74.5"/><ellipse class="gd-o" cx="70" cy="113" rx="3.6" ry="4.8"/>
+  <g class="gd-cabeza">
+    <ellipse class="gd-o" cx="50" cy="37" rx="9.5" ry="11"/>
+    <path class="gd-l" d="M40.6 36 Q39 38 40.8 41 M59.4 36 Q61 38 59.2 41"/>
+    <path class="gd-gorra" d="M39.5 30 Q38.5 17.5 50 17 Q61.5 17.5 60.5 30 Z"/>
+    <path class="gd-visera" d="M38 29.2 Q50 32.6 62 29.2 L62.6 32 Q50 36 37.4 32 Z"/>
+    <rect class="gd-franja" x="43.5" y="25.2" width="13" height="2" rx="1"/>
+    <circle class="gd-boton" cx="50" cy="21.5" r="1.8"/>
+  </g>
+  <g class="gd-brazo">
+    <path class="gd-manga" d="M32 58 L30 84"/><path class="gd-manga-in" d="M32 58 L30 84"/>
+    <g class="gd-antebrazo">
+      <path class="gd-manga" d="M30 84 L30 105"/><path class="gd-manga-in" d="M30 84 L30 105"/>
+      <path class="gd-l" d="M25.5 102 H34.5"/><rect class="gd-o" x="26.5" y="107" width="7" height="11" rx="3.2"/>
+    </g>
+  </g>
+</svg>`;
+
+/* Cuánto dura el saludo antes de entrar al panel. Con movimiento reducido no
+   hay saludo que esperar. */
+function esperaSaludo() {
+  return matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 1500;
+}
+
 function pintarIngreso(mensaje) {
-  document.body.innerHTML = `<div class="puerta"><div class="puerta__caja">
+  document.body.innerHTML = `<div class="puerta"><div class="guardias" aria-hidden="true">${GUARDIA.repeat(4)}</div><div class="puerta__caja">
     <div class="puerta__tit"><img src="logo.png" alt="">
       <span><b>${esc(MARCA[0])}</b><span>${esc(MARCA[1] || "")}</span></span></div>
     <form id="f-entrar">
@@ -475,9 +519,15 @@ function pintarIngreso(mensaje) {
     decir(m, "Entrando…"); bt.disabled = true;
     try {
       await pedir("/sesion", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(f))) });
-      location.reload();
+      // Datos aceptados: los guardias saludan y recién ahí se entra.
+      const g = document.querySelector(".guardias");
+      if (g) g.classList.add("saluda");
+      decir(m, "Bienvenido");
+      setTimeout(() => location.reload(), esperaSaludo());
     } catch (e) {
       decir(m, e.message, "error");
+      const g = document.querySelector(".guardias");
+      if (g) { g.classList.remove("niega"); void g.offsetWidth; g.classList.add("niega"); }
       bt.disabled = false;
       f.clave.value = ""; f.clave.focus();
     }
