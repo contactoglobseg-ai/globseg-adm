@@ -215,6 +215,18 @@
     .paper{box-shadow:none;border-radius:0;padding:0}
     *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
   }
+  /* ---------- Cliente elegido (solo lectura) ---------- */
+  .cli-card{border:1px solid var(--border);border-radius:12px;padding:12px 14px;background:rgba(255,255,255,.035);margin-bottom:14px}
+  .cli-card .c-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+  .cli-card .c-nom{font-weight:700;font-size:14.5px;letter-spacing:-0.01em}
+  .cli-card .c-rut{font-variant-numeric:tabular-nums;color:var(--muted);font-size:12.5px;margin-top:1px}
+  .cli-card dl{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;margin:10px 0 0;font-size:12.5px}
+  .cli-card dt{color:var(--muted)}
+  .cli-card dd{margin:0;word-break:break-word}
+  .cli-card .falta{color:#ffd27a}
+  .solo-lectura{display:flex;align-items:center;min-height:42px;padding:10px 12px;border-radius:10px;border:1px dashed var(--border);color:var(--muted);font-size:13px}
+  .bloqueo{margin-bottom:14px}
+  a.link{color:var(--cyan)}
 </style>
 </head>
 <body>
@@ -233,64 +245,47 @@
 </header>
 
 <main class="layout">
-  <!-- Columna izquierda -->
   <div class="col col-form">
 
     <section class="card" aria-labelledby="t-nueva">
       <div class="card-head">
         <div>
           <h2 id="t-nueva">Nueva nota de venta</h2>
-          <div class="sub">Se emitirá como <strong id="proxNum">NV-0001</strong></div>
+          <div class="sub" id="subFolio">El folio se asigna al emitir</div>
         </div>
       </div>
 
+      <div class="error bloqueo" id="bloqueo" role="alert"></div>
+
       <form id="form" novalidate autocomplete="off">
         <div class="grupo">Cliente</div>
-        <div class="field">
-          <label for="rut">RUT del cliente</label>
-          <input id="rut" placeholder="Escribe el RUT o busca por nombre" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sug-rut">
-          <ul class="sug" id="sug-rut" role="listbox"></ul>
+        <div class="field" id="campoBuscar">
+          <label for="buscarCliente">Buscar cliente por RUT o razón social</label>
+          <input id="buscarCliente" placeholder="76.123.456-7 o nombre del cliente" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sug-cliente">
+          <ul class="sug" id="sug-cliente" role="listbox"></ul>
           <div class="hint" id="estadoClientes">Cargando registro de clientes…</div>
         </div>
-        <div class="field">
-          <label for="cliente">Razón social</label>
-          <input id="cliente" placeholder="Se completa al elegir el cliente" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sug-cliente">
-          <ul class="sug" id="sug-cliente" role="listbox"></ul>
-        </div>
-        <div class="row2">
-          <div class="field">
-            <label for="direccion">Dirección</label>
-            <input id="direccion" placeholder="Opcional">
-          </div>
-          <div class="field">
-            <label for="correo">Correo</label>
-            <input id="correo" type="email" placeholder="Opcional">
-          </div>
-        </div>
+        <div class="cli-card" id="cliCard" hidden></div>
 
         <div class="grupo">Condiciones</div>
         <div class="row2">
           <div class="field">
             <label for="condicion">Condición de pago</label>
-            <input id="condicion" list="condiciones" value="Contado">
-            <datalist id="condiciones">
-              <option value="Contado"></option>
-              <option value="15 días"></option>
-              <option value="30 días"></option>
-            </datalist>
+            <select id="condicion">
+              <option>Contado</option>
+              <option>15 días</option>
+              <option>30 días</option>
+            </select>
           </div>
           <div class="field">
-            <label for="emisor">Emitida por</label>
-            <select id="emisor">
-              <option>Sebastián Garrido</option>
-              <option>Joaquín</option>
-            </select>
+            <label>Emitida por</label>
+            <div class="solo-lectura" id="emisor">—</div>
           </div>
         </div>
 
         <div class="grupo">Detalle</div>
         <div class="field">
-          <span class="lbl" id="lblTipo" style="font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:600">Tipo de servicio</span>
+          <span id="lblTipo" style="font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:600">Tipo de servicio</span>
           <div class="segmento" role="radiogroup" aria-labelledby="lblTipo">
             <input type="radio" name="tipo" id="tipoPlan" value="plan">
             <label for="tipoPlan">Plan<small>Sin fecha de término</small></label>
@@ -318,6 +313,7 @@
             <input id="termino" type="date">
           </div>
         </div>
+        <div class="hint" id="hintFechas" style="margin:-6px 0 14px">Desde hoy en adelante. Puede empezar y terminar el mismo día.</div>
         <div class="row2">
           <div class="field">
             <label for="cantidad">Cantidad</label>
@@ -329,21 +325,15 @@
             <input id="precio" type="number" min="1" step="1" inputmode="numeric">
           </div>
         </div>
-        <div class="row2">
-          <div class="field">
-            <label for="cc">Centro de costo</label>
-            <select id="cc"></select>
-          </div>
-          <div class="field">
-            <label for="folio">Folio N°</label>
-            <input id="folio" type="number" min="1" step="1" inputmode="numeric">
-          </div>
+        <div class="field">
+          <label for="cc">Centro de costo</label>
+          <select id="cc"></select>
         </div>
 
         <div class="error" id="error" role="alert" aria-live="assertive"></div>
 
         <div class="actions">
-          <button type="submit" class="btn btn-primary">Emitir nota de venta</button>
+          <button type="submit" class="btn btn-primary" id="btnEmitir">Emitir nota de venta</button>
           <button type="button" class="btn btn-secondary" id="btnLimpiar">Limpiar formulario</button>
         </div>
       </form>
@@ -372,8 +362,8 @@
     <section class="card" aria-labelledby="t-lista">
       <div class="card-head">
         <div>
-          <h2 id="t-lista">Notas emitidas en esta sesión</h2>
-          <div class="sub">Solo en memoria: se pierden al recargar la página</div>
+          <h2 id="t-lista">Notas emitidas</h2>
+          <div class="sub">Las últimas 100. También salen en el Calendario del panel.</div>
         </div>
       </div>
       <div class="lista" id="lista" aria-live="polite">
@@ -382,7 +372,6 @@
     </section>
   </div>
 
-  <!-- Columna derecha -->
   <div class="col">
     <section class="card preview-card" aria-labelledby="t-prev">
       <div class="card-head">
@@ -415,7 +404,7 @@
           <dl>
             <dt>Señor(es):</dt><dd id="pCliente">—</dd>
             <dt>Giro:</dt><dd id="pGiro">—</dd>
-            <dt>Dirección:</dt><dd id="pDir">—</dd>
+            <dt>Contacto:</dt><dd id="pContacto">—</dd>
             <dt>Correo:</dt><dd id="pCorreo">—</dd>
             <dt>Condición de pago:</dt><dd id="pCond">—</dd>
             <dt>Emitida por:</dt><dd id="pEmisor">—</dd>
@@ -485,38 +474,34 @@
     numero: '0-000-9807512-7',
     correo: 'contacto.globseg@gmail.com',
   };
-
-  // Respaldo si la página se abre fuera del panel (sin acceso a /api/catalogos).
-  const SERVICIOS_RESPALDO = [
-    { nombre: 'Guardia extra día',    precio: 45000, unidad: 'día', grupo: 'Ejemplo' },
-    { nombre: 'Guardia extra noche',  precio: 55000, unidad: 'día', grupo: 'Ejemplo' },
-    { nombre: 'Patrullaje vehicular', precio: 80000, unidad: 'día', grupo: 'Ejemplo' },
-    { nombre: 'Evento/recinto',       precio: 60000, unidad: 'día', grupo: 'Ejemplo' },
-  ];
   const CENTROS = [
     { cod: '100', nombre: 'Administración' },
     { cod: '101', nombre: 'Operaciones' },
     { cod: '102', nombre: 'Instalaciones' },
     { cod: '103', nombre: 'Eventos' },
   ];
+  const CONDICIONES = { 'Contado': 0, '15 días': 15, '30 días': 30 };
   const CC_DEFECTO = '101';
   const IVA_TASA = 0.19;
   const LOGO_JPEG_B64 = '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';
 
-  // ================== Almacenamiento local (solo ajustes) ==================
   const local = {
     get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } },
   };
 
   // ================== Estado ==================
-  let clientes = [];                 // {nombre, rut, contacto, email}
-  let tarifas = [];                  // {nombre, precio, unidad, grupo}
-  let serviciosCreados = local.get('nv.serviciosCreados', []);   // {nombre, precio, unidad}
-  let folio = Number(local.get('nv.proximoFolio', 1)) || 1;
+  let clientes = [];                 // de la tabla clientes (Registros)
+  let tarifas = [];
+  let serviciosCreados = local.get('nv.serviciosCreados', []);
+  let notas = [];                    // las guardadas en el servidor
+  let yo = null;                     // la cuenta con que se entró al panel
+  let listo = false;                 // hay conexión con el panel y la tabla de notas
+  let cliente = null;                // el cliente elegido del registro
   let unidadActual = 'día';
   let cantidadManual = false;
-  const notas = [];
+  let intentoEmitir = false;         // tras un intento fallido, los errores se revisan en vivo
+  let emitiendo = false;
 
   // ================== Utilidades ==================
   const $ = (id) => document.getElementById(id);
@@ -525,59 +510,46 @@
     return (v < 0 ? '-$ ' : '$ ') + Math.abs(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   };
   const fmtCant = (n) => {
+    n = Number(n);
     if (!Number.isFinite(n)) return '—';
     const [e, d] = String(Math.round(n * 100) / 100).split('.');
     return e.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (d ? ',' + d : '');
   };
-  const numNV = (n) => 'NV-' + String(n).padStart(4, '0');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
   const rutLimpio = (s) => String(s || '').replace(/[^0-9kK]/g, '').toUpperCase();
-
   const parseFecha = (ymd) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd || '')) return null;
     const [y, m, d] = ymd.split('-').map(Number);
     return Date.UTC(y, m - 1, d);
   };
   const ymdDe = (ms) => new Date(ms).toISOString().slice(0, 10);
-  const fmtFecha = (ymd) => { if (!ymd) return '—'; const [y, m, d] = ymd.split('-'); return `${d}-${m}-${y}`; };
-  const hoyYMD = () => {
-    const t = new Date(), p = (x) => String(x).padStart(2, '0');
-    return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}`;
-  };
+  const fmtFecha = (ymd) => { if (!ymd) return '—'; const [y, m, d] = String(ymd).slice(0, 10).split('-'); return `${d}-${m}-${y}`; };
+  const hoyYMD = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago' }).format(new Date());
   const calcDias = (ini, fin) => {
     const a = parseFecha(ini), b = parseFecha(fin);
     if (a === null || b === null || b < a) return null;
-    return Math.max(1, Math.round((b - a) / 86400000) + 1);
+    return Math.round((b - a) / 86400000) + 1;
   };
-  // Vencimiento: "Contado" vence el día de emisión; "30 días" suma 30 días.
-  const vencimiento = (emisionYMD, condicion) => {
-    const c = norm(condicion);
-    if (!c) return '';
-    if (c.startsWith('contado')) return emisionYMD;
-    const m = c.match(/(\d+)\s*d/);
-    if (!m) return '';
-    return ymdDe(parseFecha(emisionYMD) + Number(m[1]) * 86400000);
-  };
-
-  // RUT chileno: dígito verificador y formato 12.345.678-9
-  const rutValido = (s) => {
-    const r = rutLimpio(s);
-    if (r.length < 2) return false;
-    const cuerpo = r.slice(0, -1), dv = r.slice(-1);
-    if (!/^\d+$/.test(cuerpo)) return false;
-    let suma = 0, mul = 2;
-    for (let i = cuerpo.length - 1; i >= 0; i--) { suma += Number(cuerpo[i]) * mul; mul = mul === 7 ? 2 : mul + 1; }
-    const res = 11 - (suma % 11);
-    const esperado = res === 11 ? '0' : res === 10 ? 'K' : String(res);
-    return dv === esperado;
-  };
+  const vencimiento = (emision, condicion) =>
+    condicion in CONDICIONES ? ymdDe(parseFecha(emision) + CONDICIONES[condicion] * 86400000) : '';
   const rutFormato = (s) => {
     const r = rutLimpio(s);
     if (r.length < 2) return String(s || '').trim();
-    const cuerpo = r.slice(0, -1).replace(/^0+/, ''), dv = r.slice(-1);
-    return cuerpo.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + '-' + dv;
+    return r.slice(0, -1).replace(/^0+/, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.') + '-' + r.slice(-1);
   };
+  const numNV = (n) => 'NV-' + String(n).padStart(4, '0');
+
+  async function api(ruta, opciones = {}) {
+    const r = await fetch('/api' + ruta, {
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      ...opciones,
+    });
+    const c = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(c.error || c.aviso || `Error ${r.status}`); e.status = r.status; throw e; }
+    return c;
+  }
 
   // ================== Logo ==================
   const LOGO_SRC = LOGO_JPEG_B64.startsWith('__') ? '' : 'data:image/jpeg;base64,' + LOGO_JPEG_B64;
@@ -605,17 +577,22 @@
   // ================== Formulario ==================
   const form = $('form');
   const f = {
-    rut: $('rut'), cliente: $('cliente'), direccion: $('direccion'), correo: $('correo'),
-    condicion: $('condicion'), emisor: $('emisor'),
+    buscar: $('buscarCliente'), condicion: $('condicion'),
     servicio: $('servicio'), descripcion: $('descripcion'),
     inicio: $('inicio'), termino: $('termino'),
-    cantidad: $('cantidad'), precio: $('precio'), cc: $('cc'), folio: $('folio'),
+    cantidad: $('cantidad'), precio: $('precio'), cc: $('cc'),
   };
-  const tipoActual = () => (document.querySelector('input[name="tipo"]:checked') || {}).value || 'extraordinario';
-  let clienteElegido = null;          // el del registro, si se eligió de la lista
   f.cc.innerHTML = CENTROS.map((c) => `<option value="${c.cod}">${c.cod} ${esc(c.nombre)}</option>`).join('');
-
+  const tipoActual = () => (document.querySelector('input[name="tipo"]:checked') || {}).value || 'extraordinario';
   const centroActual = () => CENTROS.find((c) => c.cod === f.cc.value) || CENTROS[0];
+
+  // Las fechas parten hoy; el término no puede ser antes del inicio.
+  function limitesFechas() {
+    const hoy = hoyYMD();
+    f.inicio.min = hoy;
+    f.termino.min = f.inicio.value && f.inicio.value >= hoy ? f.inicio.value : hoy;
+  }
+
   const todosLosServicios = () => {
     const vistos = new Set(), lista = [];
     for (const s of [...serviciosCreados.map((s) => ({ ...s, grupo: 'Creados por ti' })), ...tarifas]) {
@@ -644,7 +621,7 @@
       input.setAttribute('aria-activedescendant', activo >= 0 ? `${lista.id}-${activo}` : '');
       lista.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
     };
-    const abrir = () => { items = buscar(input.value); activo = -1; pintar(); };
+    const abrir = () => { items = buscar(input.value); activo = items.length === 1 ? 0 : -1; pintar(); };
     input.addEventListener('input', abrir);
     input.addEventListener('focus', abrir);
     input.addEventListener('blur', () => setTimeout(cerrar, 120));
@@ -664,6 +641,7 @@
     });
   }
 
+  // ---------- Cliente: solo desde el registro ----------
   const buscarClientes = (q) => {
     const t = norm(q), r = rutLimpio(q);
     if (t.length < 2) return [];
@@ -672,26 +650,49 @@
       .slice(0, 8)
       .map((c) => ({ principal: c.nombre, secundario: c.rut ? rutFormato(c.rut) : 'sin RUT', dato: c }));
   };
+  function pintarCliente() {
+    const card = $('cliCard');
+    $('campoBuscar').hidden = !!cliente;
+    card.hidden = !cliente;
+    if (!cliente) return;
+    const dato = (et, v) => `<dt>${et}</dt><dd>${v ? esc(v) : '<span style="color:var(--muted)">—</span>'}</dd>`;
+    card.innerHTML = `
+      <div class="c-top">
+        <div><div class="c-nom">${esc(cliente.nombre)}</div>
+          <div class="c-rut">${cliente.rut ? 'RUT ' + esc(rutFormato(cliente.rut)) : '<span class="falta">Sin RUT en el registro</span>'}</div></div>
+        <button type="button" class="btn btn-secondary btn-sm" id="cambiarCliente">Cambiar</button>
+      </div>
+      <dl>
+        ${dato('Giro', cliente.giro)}
+        ${dato('Contacto', [cliente.contacto, cliente.telefono].filter(Boolean).join(' · '))}
+        ${dato('Correo', cliente.email)}
+        ${dato('Condición', cliente.condicion_pago)}
+      </dl>
+      ${cliente.rut ? '' : '<div class="hint warn" style="margin-top:8px">Complétale el RUT en Registros → Clientes antes de emitirle una nota.</div>'}
+      <div class="hint" style="margin-top:8px">Los datos se corrigen en <a class="link" href="/" target="_blank" rel="noopener">Registros → Clientes</a>.</div>`;
+    $('cambiarCliente').onclick = () => { cliente = null; f.buscar.value = ''; pintarCliente(); render(); f.buscar.focus(); };
+  }
   const elegirCliente = (c) => {
-    clienteElegido = c;
-    f.cliente.value = c.nombre || '';
-    if (c.rut) f.rut.value = rutFormato(c.rut);
-    if (c.email && !f.correo.value) f.correo.value = c.email;
-    if (c.condicion_pago) f.condicion.value = c.condicion_pago;
+    cliente = c;
+    f.condicion.value = c.condicion_pago in CONDICIONES ? c.condicion_pago : 'Contado';
+    pintarCliente();
     render();
-    (c.rut ? f.condicion : f.rut).focus();
+    f.condicion.focus();
   };
-  sugerencias(f.rut, $('sug-rut'), buscarClientes, elegirCliente);
-  const clienteCambio = () => {
-    if (!clienteElegido) return;
-    const mismoRut = rutLimpio(clienteElegido.rut) && rutLimpio(clienteElegido.rut) === rutLimpio(f.rut.value);
-    const mismoNombre = norm(clienteElegido.nombre) === norm(f.cliente.value);
-    if (!mismoRut && !mismoNombre) clienteElegido = null;
-  };
-  f.rut.addEventListener('input', clienteCambio);
-  f.cliente.addEventListener('input', clienteCambio);
-  sugerencias(f.cliente, $('sug-cliente'), buscarClientes, elegirCliente);
+  sugerencias(f.buscar, $('sug-cliente'), buscarClientes, elegirCliente);
+  f.buscar.addEventListener('input', () => {
+    const estado = $('estadoClientes');
+    if (!listo) return;
+    if (norm(f.buscar.value).length >= 3 && !buscarClientes(f.buscar.value).length) {
+      estado.innerHTML = 'No está en el registro. Créalo primero en <a class="link" href="/" target="_blank" rel="noopener">Registros → Clientes</a>.';
+      estado.className = 'hint warn';
+    } else {
+      estado.textContent = `${clientes.length} clientes en el registro`;
+      estado.className = 'hint';
+    }
+  });
 
+  // ---------- Servicio: abierto o del tarifario ----------
   const buscarServicios = (q) => {
     const t = norm(q);
     return todosLosServicios()
@@ -708,8 +709,6 @@
     render();
   };
   sugerencias(f.servicio, $('sug-servicio'), buscarServicios, elegirServicio);
-
-  // Si se escribe un servicio nuevo, la unidad pasa a "día" (calculada por fechas).
   f.servicio.addEventListener('input', () => {
     const s = todosLosServicios().find((x) => norm(x.nombre) === norm(f.servicio.value));
     unidadActual = s ? (s.unidad || 'unidad') : 'día';
@@ -717,13 +716,15 @@
     autoCantidad();
   });
 
-  // La cantidad se calcula por fechas cuando el servicio se cobra por día,
-  // salvo que la persona la haya escrito a mano.
   const porDia = () => /^d[ií]a/.test(norm(unidadActual)) && tipoActual() !== 'plan';
   function autoCantidad() {
     const plan = tipoActual() === 'plan';
     $('campoTermino').hidden = plan;
     $('lblInicio').textContent = plan ? 'Inicio del plan' : 'Fecha inicio';
+    $('hintFechas').textContent = plan
+      ? 'Desde hoy en adelante. El plan no tiene fecha de término.'
+      : 'Desde hoy en adelante. Puede empezar y terminar el mismo día.';
+    limitesFechas();
     if (plan) {
       if (!cantidadManual) f.cantidad.value = 1;
       $('hintCantidad').textContent = 'Períodos que cobra esta nota (ej.: 1 mes)';
@@ -736,80 +737,82 @@
       : `En ${unidadActual}${/[aeiou]$/i.test(unidadActual) ? 's' : 'es'}`;
   }
   f.cantidad.addEventListener('input', () => { cantidadManual = f.cantidad.value !== ''; autoCantidad(); });
-  f.inicio.addEventListener('change', autoCantidad);
+  // Safari y Chrome avisan el cambio de fecha con 'input' o con 'change' según
+  // cómo se escriba; se escuchan los dos.
+  for (const ev of ['input', 'change']) {
+    f.inicio.addEventListener(ev, () => {
+      if (f.termino.value && f.inicio.value && f.termino.value < f.inicio.value) f.termino.value = f.inicio.value;
+      autoCantidad(); render();
+    });
+    f.termino.addEventListener(ev, () => { autoCantidad(); render(); });
+  }
   document.querySelectorAll('input[name="tipo"]').forEach((r) => r.addEventListener('change', () => {
     cantidadManual = false; autoCantidad(); render();
   }));
-  f.termino.addEventListener('change', autoCantidad);
-  f.rut.addEventListener('blur', () => { if (rutValido(f.rut.value)) f.rut.value = rutFormato(f.rut.value); render(); });
-  f.folio.addEventListener('input', () => {
-    const n = Math.floor(Number(f.folio.value));
-    if (n >= 1) { folio = n; local.set('nv.proximoFolio', folio); }
-    render();
-  });
 
+  // ---------- Lo que dice el formulario ----------
   const leer = () => {
+    const tipo = tipoActual();
     const cantidad = Number(f.cantidad.value);
     const precio = Math.round(Number(f.precio.value));
     const neto = cantidad > 0 && precio > 0 ? Math.round(cantidad * precio) : 0;
     const iva = Math.round(neto * IVA_TASA);
     const emision = hoyYMD();
     return {
-      rut: f.rut.value.trim(),
-      cliente: f.cliente.value.trim(),
-      direccion: f.direccion.value.trim(),
-      correo: f.correo.value.trim(),
-      condicion: f.condicion.value.trim(),
-      emisor: f.emisor.value,
+      cliente_id: cliente?.id || null,
+      cliente_nombre: cliente?.nombre || '',
+      cliente_rut: cliente?.rut || '',
+      giro: cliente?.giro || '', contacto: cliente?.contacto || '', telefono: cliente?.telefono || '', email: cliente?.email || '',
+      condicion_pago: f.condicion.value,
+      emitida_por: yo?.nombre || '',
+      tipo,
       servicio: f.servicio.value.trim(),
       unidad: unidadActual,
       descripcion: f.descripcion.value.trim(),
-      tipo: tipoActual(),
-      giro: clienteElegido?.giro || '',
-      cliente_id: clienteElegido?.id || null,
-      inicio: f.inicio.value, termino: tipoActual() === 'plan' ? '' : f.termino.value,
+      desde: f.inicio.value,
+      hasta: tipo === 'plan' ? null : f.termino.value,
       cantidad: Number.isFinite(cantidad) ? cantidad : 0,
-      precio: Number.isFinite(precio) ? precio : 0,
-      cc: centroActual(),
-      emision,
-      vence: vencimiento(emision, f.condicion.value),
+      precio_unitario: Number.isFinite(precio) ? precio : 0,
+      centro_costo: f.cc.value,
+      emision, vence: vencimiento(emision, f.condicion.value),
       neto, iva, total: neto + iva,
     };
   };
 
-  const textoPeriodo = (d) => d.tipo === 'plan'
-    ? (d.inicio ? `Desde ${fmtFecha(d.inicio)} · plan sin término` : '—')
-    : (d.inicio || d.termino) ? `${fmtFecha(d.inicio)} al ${fmtFecha(d.termino)}` : '—';
+  const textoPeriodo = (n) => n.tipo === 'plan'
+    ? (n.desde ? `Desde ${fmtFecha(n.desde)} · plan sin término` : '—')
+    : (n.desde || n.hasta) ? `${fmtFecha(n.desde)} al ${fmtFecha(n.hasta)}` : '—';
+  const proximoFolio = () => (notas.reduce((m, n) => Math.max(m, Number(n.folio) || 0), 0) + 1);
 
   // ================== Render en vivo ==================
   const render = () => {
     const d = leer();
-    const nv = numNV(folio);
-    if (document.activeElement !== f.folio) f.folio.value = folio;
-    $('proxNum').textContent = nv;
-
-    $('pFolio').textContent = 'Folio N° ' + String(folio).padStart(4, '0');
-    $('pCliente').textContent = d.cliente || '—';
-    $('pDir').textContent = d.direccion || '—';
-    $('pCorreo').textContent = d.correo || '—';
-    $('pCond').textContent = d.condicion || '—';
-    $('pEmisor').textContent = d.emisor;
-    $('pRut').textContent = d.rut ? rutFormato(d.rut) : '—';
+    const nv = numNV(proximoFolio());
+    $('subFolio').textContent = listo ? `Se emitirá como ${nv} (el folio lo confirma el sistema al emitir)` : 'El folio se asigna al emitir';
+    $('pFolio').textContent = 'Folio N° ' + String(proximoFolio()).padStart(4, '0');
+    $('emisor').textContent = d.emitida_por || '—';
+    $('pCliente').textContent = d.cliente_nombre || '—';
+    $('pGiro').textContent = d.giro || '—';
+    $('pContacto').textContent = [d.contacto, d.telefono].filter(Boolean).join(' · ') || '—';
+    $('pCorreo').textContent = d.email || '—';
+    $('pCond').textContent = d.condicion_pago || '—';
+    $('pEmisor').textContent = d.emitida_por || '—';
+    $('pRut').textContent = d.cliente_rut ? rutFormato(d.cliente_rut) : '—';
     $('pFecha').textContent = fmtFecha(d.emision);
     $('pVence').textContent = d.vence ? fmtFecha(d.vence) : '—';
     $('pPeriodo').textContent = textoPeriodo(d);
-    $('pGiro').textContent = d.giro || '—';
     $('pServicio').textContent = d.servicio || '—';
     $('pDesc').textContent = d.descripcion;
-    $('pPer').textContent = d.tipo === 'plan' ? 'Plan de servicio, sin fecha de término' : (d.inicio ? 'Servicio extraordinario' : '');
-    $('pPrecio').textContent = d.precio > 0 ? clp(d.precio) : '—';
+    $('pPer').textContent = d.tipo === 'plan' ? 'Plan de servicio, sin fecha de término' : 'Servicio extraordinario';
+    $('pPrecio').textContent = d.precio_unitario > 0 ? clp(d.precio_unitario) : '—';
     $('pCant').textContent = d.cantidad > 0 ? fmtCant(d.cantidad) : '—';
     $('pNeto').textContent = clp(d.neto);
     $('pTNeto').textContent = clp(d.neto);
     $('pTIva').textContent = clp(d.iva);
     $('pTTotal').textContent = clp(d.total);
 
-    const auxiliar = `${d.rut ? rutFormato(d.rut) : 'RUT —'} · ${nv}`;
+    const cc = centroActual();
+    const auxiliar = `${d.cliente_rut ? rutFormato(d.cliente_rut) : 'RUT —'} · ${nv}`;
     $('asientoBody').innerHTML = `
       <tr>
         <td><div class="cta">110xxx Deudores por venta <span class="tag-confirmar">CONFIRMAR</span></div>
@@ -818,42 +821,47 @@
       </tr>
       <tr>
         <td><div class="cta">410101 Ventas de servicios</div>
-            <div class="det">C. costo ${esc(d.cc.cod)} ${esc(d.cc.nombre)}</div></td>
+            <div class="det">C. costo ${esc(cc.cod)} ${esc(cc.nombre)}</div></td>
         <td class="num"></td><td class="num">${clp(d.neto)}</td>
       </tr>
       <tr>
         <td><div class="cta">211204 IVA débito fiscal</div><div class="det">19% sobre el neto</div></td>
         <td class="num"></td><td class="num">${clp(d.iva)}</td>
       </tr>`;
-    const debe = d.total, haber = d.neto + d.iva;
-    $('totDebe').textContent = clp(debe);
-    $('totHaber').textContent = clp(haber);
+    $('totDebe').textContent = clp(d.total);
+    $('totHaber').textContent = clp(d.neto + d.iva);
     const cuadre = $('cuadre');
-    cuadre.textContent = debe === haber ? 'Cuadra: debe = haber' : 'Descuadre';
-    cuadre.className = 'cuadre ' + (debe === haber ? 'ok' : 'no');
+    const ok = d.total === d.neto + d.iva;
+    cuadre.textContent = ok ? 'Cuadra: debe = haber' : 'Descuadre';
+    cuadre.className = 'cuadre ' + (ok ? 'ok' : 'no');
+
+    if (intentoEmitir) mostrarErrores(validar(d));
   };
 
   // ================== Validación ==================
   const errorBox = $('error');
-  const limpiarErrores = () => {
-    errorBox.classList.remove('show'); errorBox.innerHTML = '';
-    Object.values(f).forEach((el) => el.removeAttribute('aria-invalid'));
-  };
-  const validar = (d) => {
-    const errores = [], marcar = (el) => el.setAttribute('aria-invalid', 'true');
-    if (!d.rut) { errores.push('Ingresa el RUT del cliente.'); marcar(f.rut); }
-    else if (!rutValido(d.rut)) { errores.push('El RUT del cliente no es válido (revisa el dígito verificador).'); marcar(f.rut); }
-    if (!d.cliente) { errores.push('Ingresa la razón social del cliente.'); marcar(f.cliente); }
-    if (!d.servicio) { errores.push('Escribe o elige el servicio.'); marcar(f.servicio); }
-    if (!d.inicio) { errores.push('Ingresa la fecha de inicio.'); marcar(f.inicio); }
-    if (d.tipo !== 'plan' && !d.termino) { errores.push('Ingresa la fecha de término (o marca el servicio como plan).'); marcar(f.termino); }
-    if (d.inicio && d.termino && parseFecha(d.termino) < parseFecha(d.inicio)) {
-      errores.push('La fecha de término debe ser igual o posterior a la de inicio.'); marcar(f.termino);
+  function validar(d) {
+    const errores = [];
+    const hoy = hoyYMD();
+    if (!cliente) errores.push(['buscar', 'Elige el cliente desde el registro.']);
+    else if (!cliente.rut) errores.push(['buscar', `${cliente.nombre} no tiene RUT: complétalo en Registros → Clientes.`]);
+    if (!d.servicio) errores.push(['servicio', 'Escribe o elige el servicio.']);
+    if (!d.desde) errores.push(['inicio', 'Ingresa la fecha de inicio.']);
+    else if (d.desde < hoy) errores.push(['inicio', 'La fecha de inicio tiene que ser hoy o posterior.']);
+    if (d.tipo !== 'plan') {
+      if (!d.hasta) errores.push(['termino', 'Ingresa la fecha de término (o marca el servicio como plan).']);
+      else if (d.desde && d.hasta < d.desde) errores.push(['termino', 'El término no puede ser antes del inicio (sí puede ser el mismo día).']);
     }
-    if (!(d.cantidad > 0)) { errores.push('La cantidad debe ser mayor que cero.'); marcar(f.cantidad); }
-    if (!(d.precio > 0)) { errores.push('El valor unitario debe ser mayor que cero.'); marcar(f.precio); }
+    if (!(d.cantidad > 0)) errores.push(['cantidad', 'La cantidad debe ser mayor que cero.']);
+    if (!(d.precio_unitario > 0)) errores.push(['precio', 'El valor unitario debe ser mayor que cero.']);
     return errores;
-  };
+  }
+  function mostrarErrores(errores) {
+    Object.values(f).forEach((el) => el.removeAttribute('aria-invalid'));
+    errores.forEach(([k]) => f[k]?.setAttribute('aria-invalid', 'true'));
+    errorBox.innerHTML = errores.length ? '<ul>' + errores.map(([, m]) => `<li>${esc(m)}</li>`).join('') + '</ul>' : '';
+    errorBox.classList.toggle('show', errores.length > 0);
+  }
 
   // ================== PDF tipo factura (sin librerías) ==================
   const PDF = (() => {
@@ -940,6 +948,13 @@
     return { documento };
   })();
 
+
+  /** El cliente del registro para una nota guardada: giro, contacto y correo de hoy. */
+  const datosCliente = (n) => {
+    const c = clientes.find((x) => x.id === n.cliente_id) || {};
+    return { giro: c.giro || '', contacto: c.contacto || '', telefono: c.telefono || '', email: c.email || '' };
+  };
+
   function pdfNota(n) {
     const doc = PDF.documento();
     const AZUL = '#14005a', GRIS = '#5a6474', CLARO = '#f1f4f9', LINEA = '#dde2ea';
@@ -961,18 +976,18 @@
 
     // Datos del cliente
     const izq = [
-      ['Señor(es):', doc.envolver(n.cliente, 205, 8.5).slice(0, 2)],
+      ['Señor(es):', doc.envolver(n.cliente_nombre, 205, 8.5).slice(0, 2)],
       ['Giro:', doc.envolver(n.giro || '—', 205, 8.5).slice(0, 1)],
-      ['Dirección:', doc.envolver(n.direccion || '—', 205, 8.5).slice(0, 2)],
-      ['Correo:', [n.correo || '—']],
-      ['Condición de pago:', [n.condicion || '—']],
-      ['Emitida por:', [n.emisor]],
+      ['Contacto:', doc.envolver([n.contacto, n.telefono].filter(Boolean).join(' · ') || '—', 205, 8.5).slice(0, 1)],
+      ['Correo:', [n.email || '—']],
+      ['Condición de pago:', [n.condicion_pago || '—']],
+      ['Emitida por:', [n.emitida_por || '—']],
     ];
     const der = [
-      ['R.U.T.:', [rutFormato(n.rut)]],
+      ['R.U.T.:', [rutFormato(n.cliente_rut)]],
       ['Emisión:', [fmtFecha(n.emision)]],
       ['Vencimiento:', [n.vence ? fmtFecha(n.vence) : '—']],
-      ['Período:', [n.tipo === 'plan' ? `Desde ${fmtFecha(n.inicio)} (plan)` : `${fmtFecha(n.inicio)} al ${fmtFecha(n.termino)}`]],
+      ['Período:', [n.tipo === 'plan' ? `Desde ${fmtFecha(n.desde)} (plan)` : `${fmtFecha(n.desde)} al ${fmtFecha(n.hasta)}`]],
       ['Moneda:', ['PESO']],
     ];
     const altoFilas = (filas) => filas.reduce((a, [, v]) => a + v.length * 11 + 3, 0);
@@ -999,19 +1014,20 @@
     doc.texto(C.cant, tTop + 14.5, 'CANTIDAD', { t: 8, b: true, alinear: 'der' });
     doc.texto(C.tot, tTop + 14.5, 'TOTAL', { t: 8, b: true, alinear: 'der' });
     let ry = tTop + 38;
-    doc.envolver(n.servicio, 250, 9.5, true).slice(0, 2).forEach((l, i) => doc.texto(C.det, ry + i * 12, l, { t: 9.5, b: true }));
-    doc.texto(C.val, ry, clp(n.precio), { t: 9.5, alinear: 'der' });
+    const lServ = doc.envolver(n.servicio, 250, 9.5, true).slice(0, 2);
+    lServ.forEach((l, i) => doc.texto(C.det, ry + i * 12, l, { t: 9.5, b: true }));
+    doc.texto(C.val, ry, clp(n.precio_unitario), { t: 9.5, alinear: 'der' });
     doc.texto(C.cant, ry, fmtCant(n.cantidad), { t: 9.5, alinear: 'der' });
     doc.texto(C.tot, ry, clp(n.neto), { t: 9.5, alinear: 'der' });
-    ry += Math.min(2, doc.envolver(n.servicio, 250, 9.5, true).length) * 12;
+    ry += lServ.length * 12;
     const maxLineas = Math.max(0, Math.floor((tBot - 24 - ry) / 11));
     const desc = n.descripcion ? doc.envolver(n.descripcion, 270, 8.5) : [];
     desc.slice(0, maxLineas).forEach((l, i) => doc.texto(C.det, ry + i * 11, l, { t: 8.5, color: GRIS }));
     ry += Math.min(desc.length, maxLineas) * 11 + 4;
     if (ry < tBot - 10) {
       doc.texto(C.det, ry, n.tipo === 'plan'
-        ? `Plan de servicio desde ${fmtFecha(n.inicio)}, sin fecha de término`
-        : `Servicio extraordinario: ${fmtFecha(n.inicio)} al ${fmtFecha(n.termino)}`, { t: 8, color: '#7a8494' });
+        ? `Plan de servicio desde ${fmtFecha(n.desde)}, sin fecha de término`
+        : `Servicio extraordinario: ${fmtFecha(n.desde)} al ${fmtFecha(n.hasta)}`, { t: 8, color: '#7a8494' });
     }
 
     // Totales
@@ -1027,14 +1043,13 @@
     // Datos de transferencia
     doc.rect(X0, bTop, 280, 86, { borde: LINEA, grosor: 0.8 });
     doc.texto(X0 + 12, bTop + 17, 'Datos de transferencia', { t: 9.5, b: true });
-    const tr = [
+    [
       ['Titular:', TRANSFERENCIA.titular],
       ['RUT:', TRANSFERENCIA.rut],
       ['Banco:', TRANSFERENCIA.banco],
       [TRANSFERENCIA.tipo + ':', TRANSFERENCIA.numero],
       ['Correo:', TRANSFERENCIA.correo],
-    ];
-    tr.forEach(([et, v], i) => {
+    ].forEach(([et, v], i) => {
       doc.texto(X0 + 12, bTop + 32 + i * 11, et, { t: 8.5, b: true });
       doc.texto(X0 + 100, bTop + 32 + i * 11, v, { t: 8.5, color: GRIS });
     });
@@ -1043,41 +1058,14 @@
     doc.envolver('Documento interno. No reemplaza la factura electrónica, que se emite después desde esta nota de venta.', X1 - X0, 8)
       .forEach((l, i) => doc.texto(X0, 722 + i * 10, l, { t: 8, color: '#7a8494' }));
     const ahora = new Date(), p = (x) => String(x).padStart(2, '0');
-    doc.texto(X0, 805, `${EMPRESA.razon} · Nota de venta ${n.numero} · generada el ${fmtFecha(n.emision)} a las ${p(ahora.getHours())}:${p(ahora.getMinutes())} por ${n.emisor}`, { t: 7.5, color: '#9aa3b2' });
+    doc.texto(X0, 805, `${EMPRESA.razon} · Nota de venta ${n.numero} · emitida el ${fmtFecha(n.emision)} por ${n.emitida_por} · PDF generado ${p(ahora.getDate())}-${p(ahora.getMonth() + 1)}-${ahora.getFullYear()} ${p(ahora.getHours())}:${p(ahora.getMinutes())}`, { t: 7.5, color: '#9aa3b2' });
 
-    return doc.construir(`Nota de venta ${n.numero} · ${n.cliente}`);
-  }
-
-  async function registrarCliente(n) {
-    const estado = $('estadoClientes');
-    const local = () => {
-      const ya = clientes.find((c) => rutLimpio(c.rut) === rutLimpio(n.rut) || norm(c.nombre) === norm(n.cliente));
-      if (ya) ya.rut ||= n.rut; else clientes.push({ nombre: n.cliente, rut: n.rut, email: n.correo || null });
-    };
-    if (!conPanel) { local(); return; }
-    try {
-      const r = await fetch('/api/maestros/clientes/desde-nota', {
-        method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ nombre: n.cliente, rut: n.rut, email: n.correo || null, condicion_pago: n.condicion || null }),
-      });
-      const c = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(c.error || c.aviso || `Error ${r.status}`);
-      const reg = c.registro;
-      const i = clientes.findIndex((x) => (x.id && x.id === reg.id) || norm(x.nombre) === norm(reg.nombre));
-      if (i >= 0) clientes[i] = { ...clientes[i], ...reg }; else clientes.push(reg);
-      n.cliente_id = reg.id;
-      estado.textContent = c.creado ? `Cliente ${reg.nombre} creado en Registros → Clientes` : `RUT guardado en el registro de ${reg.nombre}`;
-      estado.className = 'hint ok';
-    } catch (e) {
-      local();
-      estado.textContent = `La nota se emitió, pero el cliente no se guardó en el registro: ${e.message}`;
-      estado.className = 'hint warn';
-    }
+    return doc.construir(`Nota de venta ${n.numero} · ${n.cliente_nombre}`);
   }
 
   function descargarPdf(n) {
-    const blob = pdfNota(n);
-    const nombre = `${n.numero} ${n.cliente}`.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9 ._-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) + '.pdf';
+    const blob = pdfNota({ ...datosCliente(n), ...n });
+    const nombre = `${n.numero} ${n.cliente_nombre}`.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9 ._-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) + '.pdf';
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url; a.download = nombre;
@@ -1085,37 +1073,40 @@
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
 
-  // ================== Lista de notas ==================
-  const pintarNota = (n) => {
-    $('vacio')?.remove();
-    const el = document.createElement('div');
-    el.className = 'nota';
-    el.innerHTML = `
-      <div class="nota-top">
-        <span class="nota-num">${esc(n.numero)}</span>
-        <span class="nota-total">${clp(n.total)}</span>
-      </div>
-      <div class="nota-cliente">${esc(n.cliente)} · ${esc(rutFormato(n.rut))}</div>
-      <div class="nota-meta">${esc(n.servicio)} · ${fmtCant(n.cantidad)} × ${clp(n.precio)} · ${esc(textoPeriodo(n))} · ${esc(n.tipo === 'plan' ? 'Plan' : 'Extraordinario')} · ${esc(n.condicion || 'Sin condición')}</div>
-      <div class="nota-pie">
-        <div class="chips">
-          <span class="chip chip-fact">Por facturar</span>
-          <span class="chip chip-cobro">Cobro pendiente</span>
+  // ================== Lista de notas (del servidor) ==================
+  function pintarLista(nueva = null) {
+    const caja = $('lista');
+    if (!notas.length) { caja.innerHTML = '<div class="vacio">Aún no hay notas emitidas.</div>'; return; }
+    caja.innerHTML = notas.map((n) => `
+      <div class="nota"${n.id === nueva ? '' : ' style="animation:none"'}>
+        <div class="nota-top">
+          <span class="nota-num">${esc(n.numero)}</span>
+          <span class="nota-total">${clp(n.total)}</span>
         </div>
-        <button type="button" class="btn btn-secondary btn-sm">Descargar PDF</button>
-      </div>`;
-    el.querySelector('button').addEventListener('click', () => descargarPdf(n));
-    $('lista').prepend(el);
-  };
+        <div class="nota-cliente">${esc(n.cliente_nombre)} · ${esc(rutFormato(n.cliente_rut))}</div>
+        <div class="nota-meta">${esc(n.servicio)} · ${fmtCant(n.cantidad)} × ${clp(n.precio_unitario)} · ${esc(textoPeriodo(n))} · ${esc(n.tipo === 'plan' ? 'Plan' : 'Extraordinario')} · ${esc(n.condicion_pago)} · vence ${fmtFecha(n.vence)}</div>
+        <div class="nota-pie">
+          <div class="chips">
+            <span class="chip chip-fact">${n.estado_facturacion === 'facturada' ? 'Facturada' : 'Por facturar'}</span>
+            <span class="chip chip-cobro">${n.estado_cobro === 'cobrada' ? 'Cobrada' : 'Cobro pendiente'}</span>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" data-pdf="${n.id}">Descargar PDF</button>
+        </div>
+      </div>`).join('');
+    caja.querySelectorAll('[data-pdf]').forEach((b) => {
+      b.onclick = () => descargarPdf(notas.find((n) => n.id === Number(b.dataset.pdf)));
+    });
+  }
 
   const reiniciar = () => {
     form.reset();
-    f.condicion.value = 'Contado';
+    cliente = null;
     f.cc.value = CC_DEFECTO;
-    clienteElegido = null;
     unidadActual = 'día';
     cantidadManual = false;
-    limpiarErrores();
+    intentoEmitir = false;
+    mostrarErrores([]);
+    pintarCliente();
     autoCantidad();
     render();
   };
@@ -1124,106 +1115,97 @@
   form.addEventListener('input', render);
   form.addEventListener('change', render);
 
-  form.addEventListener('submit', (e) => {
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    limpiarErrores();
+    if (emitiendo) return;
+    if (!listo) { bloquear(); return; }
+    intentoEmitir = true;
     const d = leer();
     const errores = validar(d);
+    mostrarErrores(errores);
     if (errores.length) {
-      errorBox.innerHTML = '<ul>' + errores.map((m) => `<li>${esc(m)}</li>`).join('') + '</ul>';
-      errorBox.classList.add('show');
-      form.querySelector('[aria-invalid="true"]')?.focus();
+      const primero = errores[0][0];
+      (primero === 'buscar' && cliente ? $('cambiarCliente') : f[primero])?.focus();
       return;
     }
-    const numero = numNV(folio);
-    const nota = {
-      ...d,
-      rut: rutFormato(d.rut),
-      folio, numero,
-      estadoFacturacion: 'Por facturar',
-      estadoCobro: 'Cobro pendiente',
-      asiento: [
-        { cuenta: '110xxx', nombre: 'Deudores por venta', auxiliar: `${rutFormato(d.rut)} · ${numero}`, debe: d.total, haber: 0 },
-        { cuenta: '410101', nombre: 'Ventas de servicios', centroCosto: d.cc.cod, debe: 0, haber: d.neto },
-        { cuenta: '211204', nombre: 'IVA débito fiscal', debe: 0, haber: d.iva },
-      ],
-    };
-
-    // Servicio escrito a mano: queda disponible para las próximas notas.
-    if (!todosLosServicios().some((s) => norm(s.nombre) === norm(d.servicio))) {
-      serviciosCreados.unshift({ nombre: d.servicio, precio: d.precio, unidad: d.unidad });
-      serviciosCreados = serviciosCreados.slice(0, 60);
-      local.set('nv.serviciosCreados', serviciosCreados);
+    emitiendo = true;
+    const bt = $('btnEmitir');
+    bt.disabled = true; bt.textContent = 'Emitiendo…';
+    try {
+      const r = await api('/notas-venta', { method: 'POST', body: JSON.stringify({
+        cliente_id: d.cliente_id, tipo: d.tipo, servicio: d.servicio, unidad: d.unidad,
+        descripcion: d.descripcion, desde: d.desde, hasta: d.hasta, cantidad: d.cantidad,
+        precio_unitario: d.precio_unitario, condicion_pago: d.condicion_pago, centro_costo: d.centro_costo,
+      }) });
+      const nota = r.nota;
+      // Servicio escrito a mano: queda a mano para las próximas notas.
+      if (!todosLosServicios().some((s) => norm(s.nombre) === norm(d.servicio))) {
+        serviciosCreados = [{ nombre: d.servicio, precio: d.precio_unitario, unidad: d.unidad }, ...serviciosCreados].slice(0, 60);
+        local.set('nv.serviciosCreados', serviciosCreados);
+      }
+      notas.unshift(nota);
+      pintarLista(nota.id);
+      descargarPdf(nota);
+      reiniciar();
+      const estado = $('estadoClientes');
+      estado.textContent = `${nota.numero} emitida: quedó en el Calendario por facturar y por cobrar el ${fmtFecha(nota.vence)}.`;
+      estado.className = 'hint ok';
+      f.buscar.focus();
+    } catch (err) {
+      mostrarErrores([['buscar', 'No se pudo emitir: ' + err.message]]);
+    } finally {
+      emitiendo = false;
+      bt.disabled = !listo; bt.textContent = 'Emitir nota de venta';
     }
-    // Cliente nuevo o sin RUT en el registro: se crea (o se le pone el RUT) en
-    // Registros → Clientes. Si no se puede, la nota sale igual y se avisa.
-    const enRegistro = clienteElegido && rutLimpio(clienteElegido.rut) === rutLimpio(nota.rut);
-    if (!enRegistro) registrarCliente(nota);
-
-    notas.unshift(nota);
-    folio += 1;
-    local.set('nv.proximoFolio', folio);
-    pintarNota(nota);
-    descargarPdf(nota);
-    reiniciar();
-    f.rut.focus();
   });
 
-  $('btnLimpiar').addEventListener('click', () => { reiniciar(); f.rut.focus(); });
+  $('btnLimpiar').addEventListener('click', () => { reiniciar(); f.buscar.focus(); });
   $('btnImprimir').addEventListener('click', () => window.print());
 
-  // ================== Carga de clientes y tarifario desde el panel ==================
-  // La página vive en adm.seggarridos.com: usa la sesión del panel (cookie) y la
-  // misma ruta que el módulo de cotizaciones. Abierta fuera del panel, funciona a mano.
-  let conPanel = false;
-  async function cargarCatalogos() {
+  // ================== Carga desde el panel ==================
+  function bloquear(mensaje) {
+    const b = $('bloqueo');
+    if (mensaje) b.innerHTML = mensaje;
+    b.classList.add('show');
+    $('btnEmitir').disabled = true;
+  }
+
+  async function cargar() {
     const estado = $('estadoClientes');
-    const pedir = (ruta) => fetch(ruta, { credentials: 'same-origin', headers: { accept: 'application/json' } })
-      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
     try {
-      const [cat, cot] = await Promise.allSettled([pedir('/api/catalogos'), pedir('/api/cotizaciones')]);
-      if (cat.status !== 'fulfilled') throw cat.reason;
-      const mapa = new Map();
-      const sumar = (c) => {
-        const k = norm(c.nombre); if (!k) return;
-        const prev = mapa.get(k) || { nombre: String(c.nombre).trim() };
-        prev.rut ||= c.rut || c.cliente_rut || null;
-        prev.email ||= c.email || null;
-        prev.contacto ||= c.contacto || null;
-        prev.id ||= c.id || null;
-        prev.giro ||= c.giro || null;
-        prev.condicion_pago ||= c.condicion_pago || null;
-        mapa.set(k, prev);
-      };
-      (cat.value.clientes || []).forEach(sumar);
-      if (cot.status === 'fulfilled') (cot.value.clientes || []).forEach(sumar);
-      conPanel = true;
-      clientes = [...mapa.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
-      tarifas = (cat.value.tarifas || []).map((t) => ({ nombre: t.nombre, precio: Number(t.precio) || 0, unidad: t.unidad || 'unidad', grupo: t.grupo || 'Tarifario' }));
+      const [quien, cat, nv] = await Promise.all([api('/yo'), api('/catalogos'), api('/notas-venta')]);
+      yo = quien.usuario;
+      clientes = (cat.clientes || []).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+      tarifas = (cat.tarifas || []).map((t) => ({ nombre: t.nombre, precio: Number(t.precio) || 0, unidad: t.unidad || 'unidad', grupo: t.grupo || 'Tarifario' }));
+      notas = nv.notas || [];
+      listo = true;
       const sinRut = clientes.filter((c) => !c.rut).length;
-      estado.textContent = `${clientes.length} clientes en el registro` + (sinRut ? ` · ${sinRut} sin RUT guardado` : '');
-      estado.className = 'hint ' + (sinRut ? 'warn' : 'ok');
+      estado.textContent = `${clientes.length} clientes en el registro` + (sinRut ? ` · ${sinRut} sin RUT` : '');
+      estado.className = 'hint' + (sinRut ? ' warn' : '');
       $('estadoServicio').textContent = `${tarifas.length} ítems del tarifario` + (serviciosCreados.length ? ` · ${serviciosCreados.length} creados por ti` : '');
+      pintarLista();
     } catch (err) {
-      tarifas = SERVICIOS_RESPALDO;
-      estado.textContent = err === 401
-        ? 'Inicia sesión en adm.seggarridos.com para buscar clientes. Mientras, puedes escribirlos a mano.'
-        : err === 403
-          ? 'Tu usuario no tiene acceso a facturación ni cotizaciones: escribe los datos del cliente a mano.'
-          : 'Sin conexión al registro de clientes (abre esta página desde adm.seggarridos.com). Puedes escribirlos a mano.';
+      const msg = err.status === 401
+        ? 'Inicia sesión en el <a class="link" href="/">panel</a> y vuelve a abrir esta página.'
+        : err.status === 403
+          ? 'Tu cuenta no tiene el permiso de Facturación, que es el que emite notas de venta.'
+          : err.status === 503
+            ? `Falta un paso en la base de datos: ${esc(err.message)}`
+            : `No se pudo conectar con el panel (${esc(err.message)}). Abre esta página desde adm.seggarridos.com.`;
+      bloquear(msg);
+      estado.textContent = 'Sin registro de clientes';
       estado.className = 'hint warn';
-      $('estadoServicio').textContent = 'Usando servicios de ejemplo' + (serviciosCreados.length ? ` y ${serviciosCreados.length} creados por ti` : '');
     }
+    render();
   }
 
   // ================== Inicio ==================
   f.cc.value = CC_DEFECTO;
+  limitesFechas();
   autoCantidad();
+  pintarCliente();
   render();
-  cargarCatalogos();
-
-  // Para pruebas desde la consola.
-  window.__notas = { notas, pdfNota, rutValido, rutFormato, vencimiento };
+  cargar();
 })();
 </script>
 </body>

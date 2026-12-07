@@ -554,6 +554,10 @@ tr.marcada:hover{background:var(--acento-suave)}
 .chip--extra{background:var(--cian-suave);color:var(--cian)}
 .chip--extra.suelto{background:var(--rojo-suave);color:var(--rojo)}
 .chip--factura{background:var(--verde-suave);color:var(--verde)}
+.chip--nv{background:var(--violeta-suave);color:var(--violeta)}
+.chip--nvcobro{background:var(--acento-suave);color:var(--acento)}
+.e-nv{background:var(--violeta-suave);color:var(--violeta)}
+.e-nvcobro{background:var(--acento-suave);color:var(--acento)}
 .chip--mas{background:var(--sup-2);color:var(--texto-2)}
 .cal__chips{display:flex;flex-direction:column;gap:3px;min-width:0}
 .leyenda{display:flex;gap:14px;flex-wrap:wrap;margin:12px 0 0;font-size:.76rem;color:var(--texto-2)}

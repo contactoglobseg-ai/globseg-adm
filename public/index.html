@@ -1548,6 +1548,17 @@ async function pintarCalendario() {
       texto: `${clp(e.monto_neto)} · ${e.item}` });
   }
 
+  // Notas de venta: el día que se emitió queda por facturar y el día que
+  // vence, por cobrar. Una ya facturada o cobrada deja de aparecer en ese día.
+  for (const n of ag.notas || []) {
+    if (n.emision >= ag.primer_dia && n.emision <= ag.ultimo_dia && n.estado_facturacion === "por_facturar") {
+      enDia(n.emision).push({ tipo: "nv", nota: n, texto: `${n.numero} por facturar · ${n.cliente_nombre}` });
+    }
+    if (n.vence >= ag.primer_dia && n.vence <= ag.ultimo_dia && n.estado_cobro === "pendiente") {
+      enDia(n.vence).push({ tipo: "nvcobro", nota: n, texto: `Cobrar ${n.numero} · ${n.cliente_nombre}` });
+    }
+  }
+
   const [anio, mes] = mesVisto.split("-").map(Number);
   const primero = new Date(Date.UTC(anio, mes - 1, 1));
   const dias = new Date(Date.UTC(anio, mes, 0)).getUTCDate();
@@ -1611,6 +1622,8 @@ async function pintarCalendario() {
       <span><i style="background:var(--cian)"></i>Servicio extra asignado</span>
       <span><i style="background:var(--rojo)"></i>Servicio extra sin asignar</span>
       <span><i style="background:var(--verde)"></i>Factura emitida</span>
+      <span><i style="background:var(--violeta)"></i>Nota de venta por facturar</span>
+      <span><i style="background:var(--acento)"></i>Nota de venta por cobrar (vence)</span>
     </div>
 
     <div id="detalle-dia" style="margin-top:20px"></div>`;
@@ -1625,21 +1638,27 @@ async function pintarCalendario() {
         ${cosas.length ? `<div class="desliza"><table style="min-width:620px"><tbody>
           ${cosas.map(x => `<tr>
             <td style="width:190px"><span class="sello ${
-              x.tipo === "cierre" ? "e-solicitar_oc"
+              x.tipo === "nv" ? "e-nv" : x.tipo === "nvcobro" ? "e-nvcobro"
+              : x.tipo === "cierre" ? "e-solicitar_oc"
               : x.tipo === "factura" ? "e-cerrado"
               : x.tipo === "extra" ? (x.suelto ? "p-por_cobrar atrasado" : "e-pendiente_facturacion")
               : "e-en_curso"}">${
-              x.tipo === "inicio" ? "Parte periodo"
+              x.tipo === "nv" ? "Por facturar" : x.tipo === "nvcobro" ? "Por cobrar"
+              : x.tipo === "inicio" ? "Parte periodo"
               : x.tipo === "cierre" ? "Cierra periodo"
               : x.tipo === "factura" ? "Factura"
               : x.suelto ? "Extra sin asignar" : "Extra"}</span></td>
-            <td>${x.tipo === "extra"
+            <td>${x.nota
+              ? `<b>${esc(x.nota.numero)} · ${esc(x.nota.cliente_nombre)}</b><span class="sub">${esc(x.nota.servicio)} · ${
+                  x.nota.tipo === "plan" ? "plan" : "extraordinario"} · ${esc(x.nota.condicion_pago)}${
+                  x.tipo === "nvcobro" ? " · emitida el " + fecha(x.nota.emision) : " · vence el " + fecha(x.nota.vence)}</span>`
+              : x.tipo === "extra"
               ? `<b>${esc(x.extra.item)}</b><span class="sub">${esc(x.extra.instalacion)}${
                   x.extra.detalle ? " · " + esc(x.extra.detalle) : ""}</span>`
               : `<b>${esc(x.ciclo.instalacion)}</b><span class="sub">${esc(x.ciclo.servicio)} · N°${x.ciclo.numero} · ${fecha(x.ciclo.desde)} → ${fecha(x.ciclo.hasta)}</span>`}</td>
-            <td class="num nowrap"><b>${x.tipo === "extra"
-              ? clp(x.extra.monto_neto) : clp(x.ciclo.total_neto)}</b>
-              <span class="sub">${x.tipo === "extra"
+            <td class="num nowrap"><b>${x.nota ? clp(x.nota.total)
+              : x.tipo === "extra" ? clp(x.extra.monto_neto) : clp(x.ciclo.total_neto)}</b>
+              <span class="sub">${x.nota ? "total con IVA" : x.tipo === "extra"
                 ? `${x.extra.cantidad} × ${clp(x.extra.precio_unitario)}` : "neto del periodo"}</span></td>
           </tr>`).join("")}
         </tbody></table></div>`
@@ -5950,8 +5969,11 @@ function maFormulario() {
         <label class="campo"><span>Teléfono</span><input name="telefono" value="${v("telefono")}" inputmode="tel"></label>
         <label class="campo"><span>Correo</span><input name="email" type="email" value="${v("email")}"></label>
         <label class="campo"><span>Condición de pago habitual</span>
-          <input name="condicion_pago" list="ma-condiciones" value="${v("condicion_pago")}" placeholder="Contado, 15 días, 30 días…">
-          <datalist id="ma-condiciones"><option value="Contado"><option value="15 días"><option value="30 días"></datalist></label>
+          <select name="condicion_pago">
+            <option value="">— Sin definir —</option>
+            ${[...new Set(["Contado", "15 días", "30 días", ...(r.condicion_pago ? [r.condicion_pago] : [])])]
+              .map(o => `<option${r.condicion_pago === o ? " selected" : ""}>${esc(o)}</option>`).join("")}
+          </select></label>
       </div>
       <div class="pie-form">
         <button class="bt" type="submit">${r.id ? "Guardar cambios" : `Crear ${t.uno}`}</button>

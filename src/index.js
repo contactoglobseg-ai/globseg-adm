@@ -34,6 +34,7 @@ import * as mandante from './mandante.js';
 import * as tareas from './tareas.js';
 import * as compras from './compras.js';
 import * as maestros from './maestros.js';
+import * as notasVenta from './notas.js';
 import { redireccionHttps, cabecerasSeguridad, conCabeceras, soloHttps }
   from './seguridad.js';
 import { ipDe, huellaDe, revisarLimite, limpiarHuellas, MENSAJES as MENSAJES_LIMITE,
@@ -1530,6 +1531,24 @@ async function api(request, env, url, usuario) {
   }
 
   /**
+   * Notas de venta (07-12-2026): se guardan con folio del servidor y salen en
+   * el calendario. Las abre facturación. Ver src/notas.js.
+   */
+  if (ruta === '/notas-venta') {
+    if (!puede(usuario, 'facturacion')) return error('Sin acceso a este módulo', 403);
+    if (!(await notasVenta.tablaLista(env))) {
+      return json({ sin_migracion: true, migracion: notasVenta.MIGRACION,
+                    aviso: `Falta aplicar la migración ${notasVenta.MIGRACION} en Supabase.` }, 503);
+    }
+    if (metodo === 'GET') return json(await notasVenta.listar(env));
+    if (metodo === 'POST') {
+      const r = await notasVenta.crear(env, usuario.usuario, usuario.nombre, cuerpo);
+      return r.error ? error(r.error, r.status) : json(r, 201);
+    }
+    return error('Ruta no encontrada', 404);
+  }
+
+  /**
    * Registros: clientes y proveedores (07-12-2026). Los abre el permiso
    * `maestros`, que se reparte en Sistema → Usuarios. La nota de venta crea
    * al cliente que no esté con /maestros/clientes/desde-nota, para lo que
@@ -2506,6 +2525,13 @@ async function api(request, env, url, usuario) {
       primero(env, 'extras?select=fecha&order=fecha.desc'),
     ]);
 
+    // Notas de venta: el día que se emitió (por facturar) y el día que vence
+    // (por cobrar). Si la tabla todavía no existe, el calendario sigue igual.
+    const notas = await buscar(env, 'notas_venta?select=id,numero,emision,vence,cliente_nombre,servicio,tipo,'
+      + 'neto,total,condicion_pago,estado_facturacion,estado_cobro'
+      + `&or=(and(emision.gte.${primerDia},emision.lte.${ultimoDia}),and(vence.gte.${primerDia},vence.lte.${ultimoDia}))`
+      + '&estado_facturacion=neq.anulada&order=folio.asc').catch(() => []);
+
     const anios = [cPrim?.desde, cUlt?.hasta, ePrim?.fecha, eUlt?.fecha, hoyISO(), mes + '-01']
       .filter(Boolean).map((f) => Number(f.slice(0, 4)));
 
@@ -2518,6 +2544,7 @@ async function api(request, env, url, usuario) {
                  total: neto + Math.round(neto * IVA) };
       }),
       extras,
+      notas,
     });
   }
 
