@@ -477,10 +477,14 @@ const GUARDIA = `<svg class="guardia" viewBox="0 0 100 186" aria-hidden="true" f
   <g class="gd-cabeza">
     <ellipse class="gd-o" cx="50" cy="37" rx="9.5" ry="11"/>
     <path class="gd-l" d="M40.6 36 Q39 38 40.8 41 M59.4 36 Q61 38 59.2 41"/>
-    <path class="gd-gorra" d="M39.5 30 Q38.5 17.5 50 17 Q61.5 17.5 60.5 30 Z"/>
-    <path class="gd-visera" d="M38 29.2 Q50 32.6 62 29.2 L62.6 32 Q50 36 37.4 32 Z"/>
-    <rect class="gd-franja" x="43.5" y="25.2" width="13" height="2" rx="1"/>
-    <circle class="gd-boton" cx="50" cy="21.5" r="1.8"/>
+    <path class="gd-cinta" d="M40 23.5 L60 23.5 L60.5 30 Q50 32 39.5 30 Z"/>
+    <path class="gd-gorra" d="M34.5 20.5 Q37 13.2 50 12.8 Q63 13.2 65.5 20.5 Q63.5 24.3 60 24.6 L40 24.6 Q36.5 24.3 34.5 20.5 Z"/>
+    <path class="gd-visera" d="M39 29.4 Q50 32.4 61 29.4 L62 32 Q50 37.2 38 32 Z"/>
+    <path class="gd-brillo" d="M42 33.2 Q50 35.6 58 33.2"/>
+    <path class="gd-cordon" d="M40.2 28.2 Q50 30.6 59.8 28.2"/>
+    <circle class="gd-placa" cx="40.4" cy="28.3" r="1"/><circle class="gd-placa" cx="59.6" cy="28.3" r="1"/>
+    <path class="gd-placa" d="M46.6 16.6 L53.4 16.6 L53.4 21.4 Q50 24.4 46.6 21.4 Z"/>
+    <path class="gd-estrella" d="M50 17.6 l.75 1.55 1.7 .2 -1.25 1.15 .35 1.7 -1.55 -.85 -1.55 .85 .35 -1.7 -1.25 -1.15 1.7 -.2 Z"/>
   </g>
   <g class="gd-brazo">
     <path class="gd-manga" d="M32 58 L30 84"/><path class="gd-manga-in" d="M32 58 L30 84"/>

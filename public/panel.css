@@ -441,10 +441,15 @@ tr.fila-corr td,tr.fila-corr:hover td{background:var(--sup-2);padding:0}
 .gd-corbata{fill:var(--acento-fuerte);stroke:var(--texto);stroke-width:.8}
 .gd-parche{fill:#00B86E;stroke:var(--texto);stroke-width:.8}
 .gd-cinto{fill:var(--texto)}
-.gd-gorra{fill:#1A1B2E;stroke:var(--texto);stroke-width:1;stroke-linejoin:round}
-.gd-visera{fill:#2B2D45;stroke:var(--texto);stroke-width:1;stroke-linejoin:round}
-.gd-franja{fill:#FFFFFF}
-.gd-boton{fill:#0071A8}
+/* Gorra de oficial: copa ancha, cinta oscura, cordón y placa plateados,
+   visera negra con un brillo. */
+.gd-gorra{fill:#1E2238;stroke:var(--texto);stroke-width:1;stroke-linejoin:round}
+.gd-cinta{fill:#2E3247;stroke:var(--texto);stroke-width:.9;stroke-linejoin:round}
+.gd-visera{fill:#0E0F18;stroke:var(--texto);stroke-width:1;stroke-linejoin:round}
+.gd-brillo{fill:none;stroke:#FFFFFF;stroke-width:.7;stroke-linecap:round;opacity:.35}
+.gd-cordon{fill:none;stroke:#C9CED8;stroke-width:1.5;stroke-linecap:round;stroke-dasharray:1.4 .6}
+.gd-placa{fill:#D3D7DF;stroke:#7D8496;stroke-width:.5}
+.gd-estrella{fill:#7D8496}
 .gd-brazo{transform-box:view-box;transform-origin:32px 58px;transition:transform .45s cubic-bezier(.4,0,.2,1)}
 .gd-antebrazo{transform-box:view-box;transform-origin:30px 84px;transition:transform .45s cubic-bezier(.4,0,.2,1)}
 .gd-cabeza{transform-box:view-box;transform-origin:50px 50px}
