@@ -427,6 +427,69 @@ const marco = (() => {
   };
 })();
 
+/* ---------- grupos plegables de la lateral ----------
+   Qué grupos dejó abiertos cada quien se guarda en este navegador. Sin nada
+   guardado arranca abierto solo el grupo de la sección en que se entra. */
+const plegado = (() => {
+  const CLAVE = "globseg.lateral.abiertos";
+  let abiertos = null;
+  try { abiertos = new Set(JSON.parse(localStorage.getItem(CLAVE) || "null") || []); } catch (_) {}
+  const guardado = abiertos !== null && localStorage.getItem(CLAVE) !== null;
+  if (!abiertos) abiertos = new Set();
+  const guardar = () => { try { localStorage.setItem(CLAVE, JSON.stringify([...abiertos])); } catch (_) {} };
+
+  function pintar(deGolpe) {
+    for (const b of document.querySelectorAll("#pestanas .lateral__bloque")) {
+      const g = b.dataset.grupo;
+      const abierto = b.classList.contains("lateral__bloque--solo") || abiertos.has(g);
+      b.classList.toggle("abierto", abierto);
+      if (deGolpe) b.classList.add("sin-anim");
+      const bt = b.querySelector("[data-plegar]");
+      if (bt) bt.setAttribute("aria-expanded", String(abierto));
+      b.querySelector(".lateral__items").inert = !abierto;
+    }
+    if (deGolpe) requestAnimationFrame(() =>
+      document.querySelectorAll("#pestanas .sin-anim").forEach(b => b.classList.remove("sin-anim")));
+    seguirPastilla(deGolpe);
+  }
+
+  /* Mientras un grupo se abre o se cierra, todo lo de abajo se corre: la
+     pastilla lo sigue cuadro a cuadro en vez de saltar al final. Si la sección
+     elegida quedó dentro de un grupo cerrado, la pastilla se esconde. */
+  function seguirPastilla(deGolpe) {
+    const sel = $("#lateral-sel");
+    const bt = document.querySelector(`#pestanas button[data-vista="${estado.vista}"]`);
+    const visible = bt && bt.closest(".lateral__bloque").classList.contains("abierto");
+    if (sel) sel.style.visibility = visible ? "" : "hidden";
+    if (!visible) return;
+    if (deGolpe || MENOS_MOVIMIENTO.matches) { marco.recolocar(); return; }
+    const hasta = performance.now() + 340;
+    const paso = t => { marco.recolocar(); if (t < hasta) requestAnimationFrame(paso); };
+    requestAnimationFrame(paso);
+  }
+
+  return {
+    /** Al entrar: lo guardado, más el grupo de la sección en que se entra. */
+    aplicar(vista, deGolpe) {
+      if (!guardado) abiertos.clear();
+      if (estado.grupoDe[vista]) abiertos.add(estado.grupoDe[vista]);
+      pintar(deGolpe);
+    },
+    alternar(g) {
+      abiertos.has(g) ? abiertos.delete(g) : abiertos.add(g);
+      guardar();
+      pintar(false);
+    },
+    /** Al elegir una sección (también desde la portada o un enlace): su grupo
+     *  tiene que quedar a la vista. */
+    asegurar(vista) {
+      const g = estado.grupoDe[vista];
+      if (g && !abiertos.has(g)) { abiertos.add(g); guardar(); pintar(false); }
+      else seguirPastilla(true);
+    },
+  };
+})();
+
 function ir(vista) {
   // Cambiar de sección descarta lo que la página tuviera agarrado: el panel
   // limpia ahí lo que estaba marcado en las tablas, porque las acciones de la
@@ -442,6 +505,7 @@ function ir(vista) {
   window.scrollTo({ top: 0 });
   document.querySelectorAll("#pestanas button").forEach(b =>
     b.setAttribute("aria-current", String(b.dataset.vista === vista)));
+  if (document.querySelector("#pestanas .lateral__bloque")) plegado.asegurar(vista);
   marco.alElegir(vista);
   // Varias vistas son asíncronas: si fallan y nadie atrapa el error, la
   // pantalla se queda en blanco sin decir por qué. Mejor mostrar el motivo.
@@ -630,19 +694,41 @@ async function arrancar() {
     for (const g of grupos) for (const v of g.vistas) estado.grupoDe[v] = g.rotulo;
     // La pastilla de selección se vuelve a emitir acá porque este innerHTML se
     // lleva por delante la que trae el HTML.
+    /* Cada grupo se pliega (08-12-2026, pedido de Sebastián): con veinte
+       secciones la lista ya no cabía y había que bajar para llegar a Sistema.
+       El grupo se abre y se cierra con su título; el de la sección en que uno
+       está se abre solo, y lo que cada quien deja abierto se recuerda en este
+       navegador. Un grupo de una sola sección no se pliega: plegarlo no ahorra
+       nada y obliga a un clic de más. */
     $("#pestanas").innerHTML =
       `<div class="lateral__sel" id="lateral-sel" aria-hidden="true"></div>` +
-      grupos.map(g =>
-        `<div class="lateral__grupo">${esc(g.rotulo)}</div>` +
-        g.vistas.map(k =>
-          `<button type="button" data-vista="${k}">${esc(VISTAS[k].rotulo)}</button>`).join("")
-      ).join("");
+      grupos.map((g, i) => {
+        const def = GRUPOS.find(x => x.rotulo === g.rotulo) || {};
+        const solo = g.vistas.length === 1;
+        const ico = def.icono ? `<svg class="lateral__ico" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${def.icono}</svg>` : "";
+        return `<div class="lateral__bloque${solo ? " lateral__bloque--solo" : ""}" data-grupo="${esc(g.rotulo)}">` +
+          (solo
+            ? `<div class="lateral__grupo">${ico}<span>${esc(g.rotulo)}</span></div>`
+            : `<button type="button" class="lateral__grupo" data-plegar="${esc(g.rotulo)}"
+                 aria-expanded="true" aria-controls="lat-g${i}">${ico}<span>${esc(g.rotulo)}</span>
+                 <svg class="lateral__flecha" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>`) +
+          `<div class="lateral__items" id="lat-g${i}"><div>` +
+          g.vistas.map(k =>
+            `<button type="button" data-vista="${k}">${esc(VISTAS[k].rotulo)}</button>`).join("") +
+          `</div></div></div>`;
+      }).join("");
+    plegado.aplicar(permitidas[0], true);
     // Un solo oyente en el contenedor: sigue andando si mañana se agrega una
     // sección desde JavaScript. Y no dispara si el dedo venía arrastrando el
     // cajón en vez de apuntándole a un botón.
     $("#pestanas").onclick = ev => {
+      if (marco.arrastrando()) return;
+      const g = ev.target.closest("button[data-plegar]");
+      if (g) { plegado.alternar(g.dataset.plegar); return; }
       const b = ev.target.closest("button[data-vista]");
-      if (!b || marco.arrastrando()) return;
+      if (!b) return;
       ir(b.dataset.vista);
     };
 

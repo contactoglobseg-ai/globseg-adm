@@ -55,6 +55,8 @@ export const MODULOS = [
     abre: 'Las órdenes de compra emitidas a proveedores (las aprueban José o Joaquín) y las recibidas de clientes, con su PDF y sus facturas.' },
   { codigo: 'maestros', rotulo: 'Clientes y proveedores', corto: 'Registros',
     abre: 'Las hojas de clientes y de proveedores: crearlos, corregirlos, desactivarlos e importar la lista del sistema contable.' },
+  { codigo: 'flota', rotulo: 'Flota y combustible', corto: 'Flota',
+    abre: 'Las cargas de combustible de la tarjeta Copec Empresa: importarlas, verlas por camioneta, chofer y mes, y asignar el chofer habitual de cada camioneta.' },
 ];
 
 export const CODIGOS = MODULOS.map((m) => m.codigo);
