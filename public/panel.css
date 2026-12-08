@@ -66,25 +66,47 @@
      píxeles finales son el relleno. */
   -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 14px),transparent);
   mask-image:linear-gradient(to bottom,#000 calc(100% - 14px),transparent)}
-.lateral__grupo{font-size:.66rem;font-weight:600;letter-spacing:.075em;
-  text-transform:uppercase;color:var(--texto-3);padding:15px 11px 5px}
-.lateral__grupo:first-of-type{padding-top:3px}
-.lateral__nav button{position:relative;z-index:1;display:flex;align-items:center;
+/* Grupos plegables (08-12-2026). El título es un botón con su ícono y una
+   flecha que gira; el contenido se abre animando la fila de una rejilla de
+   0fr a 1fr, que es la única forma en CSS de animar hasta «la altura que
+   tenga» sin medirla en JavaScript. */
+.lateral__bloque{margin-top:4px}
+.lateral__bloque:first-of-type{margin-top:0}
+.lateral__nav .lateral__grupo{display:flex;align-items:center;gap:9px;width:100%;
+  height:32px;padding:0 11px;border:0;background:none;border-radius:9px;
+  font:600 .7rem var(--cuerpo);letter-spacing:.07em;text-transform:uppercase;
+  color:var(--texto-3);text-align:left;cursor:default}
+.lateral__nav button.lateral__grupo{cursor:pointer}
+.lateral__nav button.lateral__grupo:hover{color:var(--texto);background:rgba(128,128,140,.1)}
+.lateral__grupo span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.lateral__ico{width:16px;height:16px;flex:none}
+.lateral__flecha{width:13px;height:13px;flex:none;transition:transform .25s cubic-bezier(.2,.8,.2,1)}
+.lateral__bloque.abierto .lateral__flecha{transform:rotate(90deg)}
+.lateral__bloque.abierto .lateral__grupo{color:var(--texto-2)}
+.lateral__items{display:grid;grid-template-rows:0fr;
+  transition:grid-template-rows .3s cubic-bezier(.2,.8,.2,1)}
+.lateral__bloque.abierto .lateral__items{grid-template-rows:1fr}
+.lateral__items>div{overflow:hidden;min-height:0;padding-left:16px}
+.lateral__bloque.sin-anim .lateral__items,.lateral__bloque.sin-anim .lateral__flecha{transition:none}
+@media (prefers-reduced-motion:reduce){
+  .lateral__items,.lateral__flecha{transition:none}
+}
+.lateral__nav button[data-vista]{position:relative;z-index:1;display:flex;align-items:center;
   width:100%;background:none;border:0;cursor:pointer;text-align:left;
   color:var(--texto-2);font:500 .875rem var(--cuerpo);letter-spacing:-.01em;
   padding:0 11px;height:34px;border-radius:9px;white-space:nowrap;
   touch-action:manipulation;-webkit-tap-highlight-color:transparent;
   transition:color .18s,background-color .18s}
-.lateral__nav button:hover{color:var(--texto);background:rgba(128,128,140,.12)}
+.lateral__nav button[data-vista]:hover{color:var(--texto);background:rgba(128,128,140,.12)}
 /* La respuesta va al apretar, no al soltar. */
-.lateral__nav button:active{transform:scale(.985)}
+.lateral__nav button[data-vista]:active{transform:scale(.985)}
 .lateral__nav button[aria-current="true"]{color:var(--acento);font-weight:600;
   background:none}
 .lateral__nav button[aria-current="true"]:hover{background:none}
 /* La pastilla es un solo elemento que viaja entre las secciones. El texto
    elegido queda en color de acento, que se lee igual mientras la pastilla
    está a medio camino; con texto blanco quedaría invisible en el viaje. */
-.lateral__sel{position:absolute;left:10px;right:10px;top:0;height:34px;z-index:0;
+.lateral__sel{position:absolute;left:26px;right:10px;top:0;height:34px;z-index:0;
   border-radius:9px;background:var(--acento-suave);pointer-events:none;opacity:0}
 .lateral__sel.vive{opacity:1}
 
@@ -816,3 +838,70 @@ tr.fila--revisar td .sello{margin-top:4px}
 .tr-cuadra dt{color:var(--texto-2)}
 .tr-cuadra dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 .tr-cuadra .tr-cuadra__fin{border-top:1px solid currentColor;padding-top:4px;font-weight:600}
+
+/* ---------- Flota → Combustible (08-12-2026) ----------
+   Gráficos hechos con cajas de CSS y no con SVG: el texto queda nítido a
+   cualquier ancho y toman solos los colores del tema claro u oscuro. El año
+   elegido va en el color de acento y el anterior en gris; la identidad no
+   depende solo del color: hay leyenda, la etiqueta al pasar el puntero y la
+   tabla debajo con los mismos números. */
+.cb-filtros{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin-bottom:16px}
+.cb-filtros .campo{min-width:150px}
+.cb-filtros__bt{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.cb-var{font-weight:600;white-space:nowrap}
+/* Para el gasto, subir es malo y bajar es bueno. */
+.cb-var--sube{color:var(--rojo)} .cb-var--baja{color:var(--verde)}
+.cb-leyenda{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:.8rem;color:var(--texto-2)}
+.cb-ley{display:inline-block;width:10px;height:10px;border-radius:3px;margin-left:8px}
+.cb-ley--act{background:var(--acento)} .cb-ley--ant{background:var(--texto-3);opacity:.55}
+
+.cb-mes{display:flex;gap:8px;padding:18px 16px 8px;height:280px}
+.cb-mes__eje{display:flex;flex-direction:column;justify-content:space-between;
+  padding-bottom:24px;font-size:.7rem;color:var(--texto-3);text-align:right;min-width:52px;
+  font-variant-numeric:tabular-nums}
+.cb-mes__eje span{transform:translateY(-50%)}
+.cb-mes__eje span:last-child{transform:translateY(50%)}
+.cb-mes__plot{position:relative;flex:1;display:grid;grid-template-columns:repeat(12,1fr);gap:2px}
+.cb-mes__rejilla{position:absolute;left:0;right:0;top:0;bottom:24px;pointer-events:none}
+.cb-mes__linea{position:absolute;left:0;right:0;height:0;border-top:1px solid var(--borde-suave)}
+.cb-mes__linea:first-child{border-top-color:var(--borde)}
+.cb-mes__col{position:relative;display:flex;flex-direction:column;align-items:stretch;
+  border-radius:var(--r-xs);outline:none;cursor:default}
+.cb-mes__col:hover,.cb-mes__col:focus-visible{background:rgba(128,128,140,.08)}
+.cb-mes__col:focus-visible{box-shadow:0 0 0 2px var(--acento)}
+.cb-mes__barras{flex:1;display:flex;align-items:flex-end;justify-content:center;gap:2px}
+.cb-barra{display:block;width:min(40%,18px);border-radius:4px 4px 0 0;min-height:0}
+.cb-barra--act{background:var(--acento)}
+.cb-barra--ant{background:var(--texto-3);opacity:.45}
+.cb-mes__rot{height:24px;line-height:24px;text-align:center;font-size:.72rem;color:var(--texto-3)}
+
+.cb-tip{position:fixed;z-index:70;pointer-events:none;background:var(--sup-solido);color:var(--texto);
+  border:1px solid var(--borde);border-radius:var(--r-s);box-shadow:var(--sombra-alta);
+  padding:8px 11px;font-size:.8rem;line-height:1.45;font-variant-numeric:tabular-nums}
+
+.cb-dos{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px}
+.cb-dos .caja{margin-bottom:0}
+.cb-dos{margin-bottom:20px}
+.cb-hbar{list-style:none;margin:0;padding:6px 8px 10px}
+.cb-hbar__fila{display:grid;grid-template-columns:minmax(90px,1.1fr) 2fr minmax(110px,auto);
+  align-items:center;gap:12px;width:100%;padding:8px;border:0;background:none;border-radius:var(--r-xs);
+  text-align:left;color:var(--texto);font:inherit;cursor:pointer}
+.cb-hbar__fila:hover{background:rgba(128,128,140,.1)}
+.cb-hbar__rot,.cb-hbar__val{min-width:0}
+.cb-hbar__rot b,.cb-hbar__val b{display:block;font-size:.86rem;font-weight:600;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cb-hbar__rot small,.cb-hbar__val small{display:block;font-size:.72rem;color:var(--texto-3);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cb-hbar__val{text-align:right;font-variant-numeric:tabular-nums}
+.cb-hbar__pista{height:12px;border-radius:0 4px 4px 0;background:rgba(128,128,140,.1)}
+.cb-hbar__pista i{display:block;height:100%;border-radius:0 4px 4px 0;background:var(--acento)}
+.desliza table.cb-tabla{min-width:620px}
+.desliza table.cb-cargas{min-width:900px}
+.desliza table.cb-veh{min-width:620px}
+.desliza table.cb-prev{min-width:700px}
+.cb-in{width:100%;font:inherit;padding:6px 9px;border:1px solid var(--borde);border-radius:var(--r-xs);
+  background:var(--sup-solido);color:var(--texto)}
+@media (max-width:600px){
+  .cb-mes{height:220px} .cb-mes__eje{min-width:40px}
+  .cb-hbar__fila{grid-template-columns:1fr auto} .cb-hbar__pista{grid-column:1/-1;order:3}
+}

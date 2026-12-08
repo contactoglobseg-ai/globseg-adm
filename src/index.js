@@ -34,6 +34,7 @@ import * as mandante from './mandante.js';
 import * as tareas from './tareas.js';
 import * as compras from './compras.js';
 import * as maestros from './maestros.js';
+import * as combustible from './combustible.js';
 import * as notasVenta from './notas.js';
 import { redireccionHttps, cabecerasSeguridad, conCabeceras, soloHttps }
   from './seguridad.js';
@@ -1554,6 +1555,30 @@ async function api(request, env, url, usuario) {
    * al cliente que no esté con /maestros/clientes/desde-nota, para lo que
    * basta facturación. Ver src/maestros.js.
    */
+  /**
+   * Flota → Combustible (08-12-2026). Las cargas de la tarjeta Copec Empresa:
+   * se importan del informe del portal o se registran a mano. Lo abre el
+   * permiso `flota`. Ver src/combustible.js.
+   */
+  if (ruta === '/combustible' || ruta.startsWith('/combustible/')) {
+    if (!puede(usuario, 'flota')) return error('Sin acceso a este módulo', 403);
+    const resp = (r, ok = 200) => (r.error ? error(r.error, r.status) : json(r, ok));
+    const yo = usuario.usuario;
+    if (!(await combustible.tablaLista(env))) {
+      return json({ sin_migracion: true, migracion: combustible.MIGRACION,
+                    aviso: `Falta aplicar la migración ${combustible.MIGRACION} en Supabase.` }, 503);
+    }
+    if (ruta === '/combustible' && metodo === 'GET') {
+      return json(await combustible.listar(env, { desde: url.searchParams.get('desde') }));
+    }
+    if (ruta === '/combustible' && metodo === 'POST') return resp(await combustible.crear(env, yo, cuerpo), 201);
+    if (ruta === '/combustible/importar' && metodo === 'POST') return resp(await combustible.importar(env, yo, cuerpo.filas));
+    if (ruta === '/combustible/vehiculos' && metodo === 'POST') return resp(await combustible.guardarVehiculo(env, yo, cuerpo));
+    const mK = ruta.match(/^\/combustible\/(\d+)$/);
+    if (mK && metodo === 'DELETE') return resp(await combustible.quitar(env, yo, Number(mK[1])));
+    return error('Ruta no encontrada', 404);
+  }
+
   if (ruta.startsWith('/maestros/')) {
     const resp = (r, ok = 200) => (r.error ? error(r.error, r.status) : json(r, ok));
     const yo = usuario.usuario;

@@ -6157,6 +6157,536 @@ function maConectar() {
   };
 }
 
+/* ===================================================== flota: combustible
+
+   Lo pidió Sebastián el 08-12-2026: el gasto en combustible de la tarjeta
+   Copec Empresa, con un gráfico por camioneta, otro por chofer, el mes a mes
+   y la variación contra el año anterior.
+
+   · Las cargas llegan importando el informe de transacciones del portal Copec
+     Empresa (Excel o CSV) o registrándolas a mano. Copec no publica una API:
+     cuando la entregue, las cargas entran por la misma tabla y esta pantalla
+     no cambia.
+   · Todo se suma acá, en el navegador: son unas cientos de cargas al año y el
+     servidor ya las manda desde el 1 de enero del año anterior.
+   · La comparación anual es justa: si el año está en curso, se compara contra
+     el mismo tramo del año anterior (hasta el mismo día), no contra el año
+     completo.
+   · El chofer de una carga es el que trae el informe; si no trae, el chofer
+     habitual de la camioneta (Camionetas, en esta misma pantalla). */
+
+const CB = { datos: null, anio: null, patente: "", chofer: "", panel: null, importar: null, aviso: null, verCargas: 50 };
+const CB_MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
+const CB_CAMPOS = [
+  ["fecha", "Fecha *"], ["hora", "Hora"], ["patente", "Patente"], ["chofer", "Conductor"],
+  ["litros", "Litros"], ["monto", "Monto *"], ["producto", "Producto"], ["estacion", "Estación"],
+  ["odometro", "Odómetro"], ["tarjeta", "Tarjeta"], ["documento", "N° transacción"],
+];
+/* Cómo se llaman las columnas en el informe de Copec Empresa y en planillas
+   parecidas. Se compara sin tildes, sin mayúsculas y sin puntos. */
+const CB_SINONIMOS = {
+  fecha: ["fecha", "fecha transaccion", "fecha y hora", "fecha carga", "fecha/hora", "fecha hora", "fecha de transaccion", "fecha venta"],
+  hora: ["hora", "hora transaccion", "hora carga"],
+  patente: ["patente", "placa", "ppu", "patente vehiculo", "vehiculo", "patente/vehiculo"],
+  chofer: ["conductor", "chofer", "nombre conductor", "nombre chofer", "usuario", "rut conductor"],
+  litros: ["litros", "cantidad", "volumen", "cantidad litros", "lts", "cantidad (lts)", "litros cargados"],
+  monto: ["monto", "total", "monto total", "importe", "valor", "monto $", "monto transaccion", "total $", "monto ($)"],
+  producto: ["producto", "combustible", "tipo combustible", "tipo de combustible"],
+  estacion: ["estacion", "estacion de servicio", "servicentro", "eds", "sucursal", "nombre estacion", "direccion"],
+  odometro: ["odometro", "kilometraje", "km", "odometro km", "kilometros"],
+  tarjeta: ["tarjeta", "n tarjeta", "numero tarjeta", "nro tarjeta", "n° tarjeta"],
+  documento: ["transaccion", "n transaccion", "numero transaccion", "id transaccion", "nro transaccion", "documento", "guia", "n guia", "folio", "comprobante", "n° transaccion"],
+};
+const cbClave = s => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
+  .replace(/[.:_]/g, " ").replace(/\s+/g, " ").trim();
+const cbLitros = n => (Math.round((n || 0) * 10) / 10).toLocaleString("es-CL", { maximumFractionDigits: 1 }) + " L";
+const cbPct = n => (n > 0 ? "+" : "") + (Math.round(n * 10) / 10).toLocaleString("es-CL", { maximumFractionDigits: 1 }) + "%";
+
+async function pintarCombustible(aviso_) {
+  CB.aviso = aviso_ || null;
+  try {
+    CB.datos = await pedir("/combustible");
+  } catch (e) {
+    $("#app").innerHTML = `<section class="caja"><div class="caja__tit"><h2>Combustible</h2></div>
+      ${aviso("mal", "No se pudo abrir. ", e.message)}</section>`;
+    return;
+  }
+  const anios = cbAnios();
+  if (!CB.anio || !anios.includes(CB.anio)) CB.anio = anios[0];
+  cbPintar();
+}
+
+function cbAnios() {
+  const s = new Set(CB.datos.cargas.map(c => new Date(c.fecha).getFullYear()));
+  s.add(new Date().getFullYear());
+  return [...s].sort((a, b) => b - a);
+}
+
+/** Las cargas con su chofer resuelto y sus filtros aplicados. */
+function cbCargas() {
+  const choferDe = Object.fromEntries(CB.datos.vehiculos.map(v => [v.patente, v.chofer]));
+  return CB.datos.cargas.map(c => {
+    const d = new Date(c.fecha);
+    return { ...c, d, anio: d.getFullYear(), mes: d.getMonth(),
+      quien: c.chofer || choferDe[c.patente] || "Sin asignar",
+      monto: Number(c.monto) || 0, litros: Number(c.litros) || 0 };
+  }).filter(c => (!CB.patente || c.patente === CB.patente) && (!CB.chofer || c.quien === CB.chofer));
+}
+
+const cbSumar = lista => lista.reduce((a, c) => (a.monto += c.monto, a.litros += c.litros, a.n++, a),
+  { monto: 0, litros: 0, n: 0 });
+
+function cbAgrupar(lista, clave) {
+  const m = new Map();
+  for (const c of lista) {
+    const k = clave(c) || "Sin patente";
+    const a = m.get(k) || { k, monto: 0, litros: 0, n: 0 };
+    a.monto += c.monto; a.litros += c.litros; a.n++;
+    m.set(k, a);
+  }
+  return [...m.values()].sort((a, b) => b.monto - a.monto);
+}
+
+function cbPintar() {
+  const todas = cbCargas();
+  const hoy = new Date(), anio = CB.anio, anterior = anio - 1;
+  const enCurso = anio === hoy.getFullYear();
+  /* Mismo tramo del año anterior: hasta el mismo día y hora si el año está en curso. */
+  const corte = enCurso ? new Date(anterior, hoy.getMonth(), hoy.getDate(), 23, 59, 59) : null;
+  const deAnio = todas.filter(c => c.anio === anio);
+  const deAnterior = todas.filter(c => c.anio === anterior);
+  const tramoAnt = corte ? deAnterior.filter(c => c.d <= corte) : deAnterior;
+  const tot = cbSumar(deAnio), totAnt = cbSumar(tramoAnt);
+  const varAnual = totAnt.monto ? (tot.monto - totAnt.monto) / totAnt.monto * 100 : null;
+  const precio = tot.litros ? tot.monto / tot.litros : 0;
+  const precioAnt = totAnt.litros ? totAnt.monto / totAnt.litros : 0;
+
+  const meses = CB_MESES.map((rot, i) => {
+    /* El mes en curso se compara contra el mismo tramo del mes del año
+       anterior: comparar ocho días contra un mes entero da siempre una baja. */
+    const enMes = enCurso && i === hoy.getMonth();
+    const a = cbSumar(deAnio.filter(c => c.mes === i)),
+          b = cbSumar(deAnterior.filter(c => c.mes === i && (!enMes || c.d <= corte)));
+    return { i, rot, monto: a.monto, litros: a.litros, n: a.n, ant: b.monto, antLitros: b.litros,
+      futuro: enCurso && i > hoy.getMonth() };
+  });
+  const mesRef = enCurso ? hoy.getMonth() : 11;
+  const mR = meses[mesRef];
+  const varMes = mR.ant ? (mR.monto - mR.ant) / mR.ant * 100 : null;
+
+  const porPatente = cbAgrupar(deAnio, c => c.patente);
+  const porChofer = cbAgrupar(deAnio, c => c.quien);
+  const vehiculo = Object.fromEntries(CB.datos.vehiculos.map(v => [v.patente, v]));
+
+  const patentes = [...new Set([...CB.datos.vehiculos.map(v => v.patente), ...CB.datos.cargas.map(c => c.patente).filter(Boolean)])].sort();
+  const choferes = [...new Set([...CB.datos.cargas.map(c => c.chofer), ...CB.datos.vehiculos.map(v => v.chofer)]
+    .filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
+
+  const flecha = v => v == null ? "" : `<span class="cb-var ${v > 0 ? "cb-var--sube" : v < 0 ? "cb-var--baja" : ""}">${v > 0 ? "▲" : v < 0 ? "▼" : "="} ${cbPct(v)}</span>`;
+  const sinDatos = !CB.datos.cargas.length;
+
+  $("#app").innerHTML = `
+    ${CB.aviso ? aviso(CB.aviso[0], CB.aviso[1], CB.aviso[2] || "") : ""}
+    <div class="cb-filtros">
+      <label class="campo"><span>Año</span><select id="cb-anio">
+        ${cbAnios().map(a => `<option${a === anio ? " selected" : ""}>${a}</option>`).join("")}</select></label>
+      <label class="campo"><span>Camioneta</span><select id="cb-patente">
+        <option value="">Todas</option>
+        ${patentes.map(p => `<option value="${esc(p)}"${p === CB.patente ? " selected" : ""}>${esc(p)}${vehiculo[p]?.descripcion ? " · " + esc(vehiculo[p].descripcion) : ""}</option>`).join("")}</select></label>
+      <label class="campo"><span>Chofer</span><select id="cb-chofer">
+        <option value="">Todos</option>
+        ${[...choferes, ...(CB.chofer && !choferes.includes(CB.chofer) ? [CB.chofer] : [])].map(p => `<option${p === CB.chofer ? " selected" : ""}>${esc(p)}</option>`).join("")}</select></label>
+      <div class="cb-filtros__bt">
+        <button class="bt bt--fino bt--chico" type="button" id="cb-camionetas">Camionetas</button>
+        <button class="bt bt--fino bt--chico" type="button" id="cb-nueva">Registrar carga</button>
+        <button class="bt bt--chico" type="button" id="cb-imp">Importar informe Copec</button>
+      </div>
+    </div>
+    ${CB.panel === "nueva" ? cbFormulario(patentes) : ""}
+    ${CB.panel === "camionetas" ? cbCamionetas(patentes) : ""}
+    ${CB.importar ? cbImportador() : ""}
+    ${sinDatos && !CB.importar ? aviso("ojo", "Todavía no hay cargas. ",
+      "Descargue el informe de transacciones desde el portal Copec Empresa (Excel o CSV) y use «Importar informe Copec». Se puede importar el mismo mes las veces que quiera: lo repetido no se duplica.") : ""}
+    <dl class="resumen">
+      <div class="ficha ficha--plata"><dt>Gasto ${anio}${enCurso ? " a la fecha" : ""}</dt><dd class="num">${clp(tot.monto)}</dd>
+        <small>${flecha(varAnual)} ${varAnual == null ? "Sin datos del año anterior" : `vs ${clp(totAnt.monto)} en ${anterior}${enCurso ? " al mismo día" : ""}`}</small></div>
+      <div class="ficha"><dt>Litros ${anio}</dt><dd class="num">${cbLitros(tot.litros)}</dd>
+        <small>${tot.n} cargas${totAnt.litros ? ` · ${flecha((tot.litros - totAnt.litros) / totAnt.litros * 100)} vs ${anterior}` : ""}</small></div>
+      <div class="ficha"><dt>Precio promedio por litro</dt><dd class="num">${precio ? clp(precio) : "—"}</dd>
+        <small>${precioAnt ? `${flecha((precio - precioAnt) / precioAnt * 100)} vs ${clp(precioAnt)} en ${anterior}` : "Sin datos del año anterior"}</small></div>
+      <div class="ficha"><dt>${CB_MESES[mesRef]} ${anio}${enCurso ? " (en curso)" : ""}</dt><dd class="num">${clp(mR.monto)}</dd>
+        <small>${varMes == null ? "Sin datos del mismo mes anterior" : `${flecha(varMes)} vs ${clp(mR.ant)} en ${CB_MESES[mesRef]} ${anterior}${enCurso ? " al mismo día" : ""}`}</small></div>
+    </dl>
+
+    <section class="caja">
+      <div class="caja__tit"><h2>Gasto mensual</h2>
+        <span class="cb-leyenda"><i class="cb-ley cb-ley--act"></i>${anio}<i class="cb-ley cb-ley--ant"></i>${anterior}</span></div>
+      ${cbMensual(meses, anio, anterior)}
+      <div class="desliza"><table class="cb-tabla"><thead><tr><th>Mes</th><th class="num">Gasto ${anio}</th><th class="num">Litros</th>
+        <th class="num">$ por litro</th><th class="num">Gasto ${anterior}</th><th class="num">Variación</th></tr></thead><tbody>
+        ${meses.filter(m => !m.futuro && (m.monto || m.ant)).map(m => `<tr><td>${CB_MESES[m.i]}</td><td class="num">${clp(m.monto)}</td>
+          <td class="num">${cbLitros(m.litros)}</td><td class="num">${m.litros ? clp(m.monto / m.litros) : "—"}</td>
+          <td class="num">${m.ant ? clp(m.ant) : "—"}${enCurso && m.i === hoy.getMonth() ? ' <small style="color:var(--texto-3)">al mismo día</small>' : ""}</td><td class="num">${m.ant ? flecha((m.monto - m.ant) / m.ant * 100) : "—"}</td></tr>`).join("")
+          || `<tr><td colspan="6" class="vacio">Sin cargas en ${anio}.</td></tr>`}
+      </tbody></table></div>
+    </section>
+
+    <div class="cb-dos">
+      <section class="caja"><div class="caja__tit"><h2>Por camioneta</h2><span class="nota">${anio}</span></div>
+        ${cbBarras(porPatente.map(a => ({ ...a, rot: a.k, sub: vehiculo[a.k]?.descripcion || "",
+          extra: `${cbLitros(a.litros)} · ${a.litros ? clp(a.monto / a.litros) + "/L" : ""}` })), tot.monto, "patente")}
+      </section>
+      <section class="caja"><div class="caja__tit"><h2>Por chofer</h2><span class="nota">${anio}</span></div>
+        ${cbBarras(porChofer.map(a => ({ ...a, rot: a.k, sub: "", extra: `${cbLitros(a.litros)} · ${a.n} cargas` })), tot.monto, "chofer")}
+      </section>
+    </div>
+
+    <section class="caja">
+      <div class="caja__tit"><h2>Cargas ${anio}</h2><span class="nota">${deAnio.length} cargas</span></div>
+      ${deAnio.length ? `<div class="desliza"><table class="cb-cargas"><thead><tr><th>Fecha</th><th>Patente</th><th>Chofer</th><th>Producto</th>
+        <th>Estación</th><th class="num">Litros</th><th class="num">$/L</th><th class="num">Monto</th><th></th></tr></thead><tbody>
+        ${deAnio.slice(0, CB.verCargas).map(c => `<tr>
+          <td style="white-space:nowrap">${c.d.toLocaleDateString("es-CL")} <small style="color:var(--texto-3)">${c.d.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" })}</small></td>
+          <td style="white-space:nowrap">${esc(c.patente || "—")}</td>
+          <td>${esc(c.quien)}${!c.chofer && c.quien !== "Sin asignar" ? ' <small style="color:var(--texto-3)">(habitual)</small>' : ""}</td>
+          <td>${esc(c.producto || "—")}</td><td>${esc(c.estacion || "—")}</td>
+          <td class="num">${c.litros ? cbLitros(c.litros) : "—"}</td>
+          <td class="num">${c.litros ? clp(c.monto / c.litros) : "—"}</td>
+          <td class="num"><b>${clp(c.monto)}</b></td>
+          <td><button class="bt bt--fino bt--chico" type="button" data-cb-borrar="${c.id}" aria-label="Borrar carga">Borrar</button></td></tr>`).join("")}
+        </tbody></table></div>
+        ${deAnio.length > CB.verCargas ? `<div class="pie-form"><button class="bt bt--fino bt--chico" type="button" id="cb-mas">Ver ${Math.min(200, deAnio.length - CB.verCargas)} más</button></div>` : ""}`
+        : `<p class="vacio">Sin cargas en ${anio}${CB.patente || CB.chofer ? " con estos filtros" : ""}.</p>`}
+    </section>
+    <div class="cb-tip" id="cb-tip" role="tooltip" hidden></div>`;
+  cbConectar();
+}
+
+/** Barras agrupadas por mes: el año elegido en color de acento y el anterior
+ *  en gris, al lado. Una sola escala; el detalle va en la etiqueta al pasar
+ *  el puntero y en la tabla de abajo. */
+function cbMensual(meses, anio, anterior) {
+  const max = Math.max(1, ...meses.map(m => Math.max(m.monto, m.ant)));
+  const paso = cbPaso(max);
+  const tope = Math.ceil(max / paso) * paso;
+  const lineas = [];
+  for (let v = 0; v <= tope; v += paso) lineas.push(v);
+  const corto = v => v >= 1e6 ? (v / 1e6).toLocaleString("es-CL", { maximumFractionDigits: 1 }) + " M"
+    : v >= 1e3 ? Math.round(v / 1e3) + " mil" : String(v);
+  return `<div class="cb-mes" role="img" aria-label="Gasto mensual ${anio} comparado con ${anterior}; el detalle está en la tabla de abajo">
+    <div class="cb-mes__eje">${lineas.slice().reverse().map(v => `<span>$${corto(v)}</span>`).join("")}</div>
+    <div class="cb-mes__plot">
+      <div class="cb-mes__rejilla">${lineas.map(v => `<i class="cb-mes__linea" style="bottom:${v / tope * 100}%"></i>`).join("")}</div>
+      ${meses.map(m => {
+        const tip = `<b>${CB_MESES[m.i]}</b><br>${anio}: ${clp(m.monto)}${m.litros ? ` · ${cbLitros(m.litros)}` : ""}<br>${anterior}: ${m.ant ? clp(m.ant) : "sin datos"}${
+          m.ant && !m.futuro ? `<br>Variación: ${cbPct((m.monto - m.ant) / m.ant * 100)}` : ""}`;
+        return `<div class="cb-mes__col" data-tip="${esc(tip)}" tabindex="0">
+          <div class="cb-mes__barras">
+            <i class="cb-barra cb-barra--act" style="height:${m.monto / tope * 100}%"></i>
+            <i class="cb-barra cb-barra--ant" style="height:${m.ant / tope * 100}%"></i>
+          </div><span class="cb-mes__rot">${m.rot}</span></div>`;
+      }).join("")}
+    </div></div>`;
+}
+const cbPaso = max => { const e = Math.pow(10, Math.floor(Math.log10(max / 4))); return [1, 2, 2.5, 5, 10].map(f => f * e).find(p => max / p <= 5); };
+
+/** Barras horizontales ordenadas de mayor a menor, con el monto y la parte del total. */
+function cbBarras(filas, total, filtro) {
+  if (!filas.length) return `<p class="vacio">Sin cargas.</p>`;
+  const max = filas[0].monto || 1;
+  return `<ul class="cb-hbar">${filas.slice(0, 12).map(f => `
+    <li><button type="button" class="cb-hbar__fila" data-cb-filtro="${filtro}" data-valor="${esc(f.k)}"
+        title="Filtrar por ${esc(f.k)}">
+      <span class="cb-hbar__rot"><b>${esc(f.rot)}</b>${f.sub ? `<small>${esc(f.sub)}</small>` : ""}</span>
+      <span class="cb-hbar__pista"><i style="width:${Math.max(1.5, f.monto / max * 100)}%"></i></span>
+      <span class="cb-hbar__val"><b>${clp(f.monto)}</b><small>${total ? Math.round(f.monto / total * 100) + "% · " : ""}${f.extra}</small></span>
+    </button></li>`).join("")}</ul>
+    ${filas.length > 12 ? `<p class="nota" style="padding:0 16px 12px">Y ${filas.length - 12} más.</p>` : ""}`;
+}
+
+function cbFormulario(patentes) {
+  const ahora = new Date(Date.now() - new Date().getTimezoneOffset() * 60e3).toISOString().slice(0, 16);
+  return `<section class="caja">
+    <div class="caja__tit"><h2>Registrar una carga</h2><span class="nota">Para una carga que no venga en el informe de Copec.</span></div>
+    <form id="cb-form" autocomplete="off">
+      <datalist id="cb-patentes">${patentes.map(p => `<option value="${esc(p)}">`).join("")}</datalist>
+      <div class="rejilla">
+        <label class="campo"><span>Fecha y hora *</span><input type="datetime-local" name="fecha" required value="${ahora}"></label>
+        <label class="campo"><span>Patente</span><input name="patente" list="cb-patentes" placeholder="BCDF12"></label>
+        <label class="campo"><span>Chofer</span><input name="chofer" placeholder="Si se deja vacío, el habitual"></label>
+        <label class="campo"><span>Litros</span><input name="litros" inputmode="decimal" placeholder="45,3"></label>
+        <label class="campo"><span>Monto pagado *</span><input name="monto" required inputmode="numeric" placeholder="52.000"></label>
+        <label class="campo"><span>Producto</span><select name="producto"><option>Diésel</option><option>Gasolina 93</option><option>Gasolina 95</option><option>Gasolina 97</option></select></label>
+        <label class="campo"><span>Estación</span><input name="estacion"></label>
+        <label class="campo"><span>Odómetro (km)</span><input name="odometro" inputmode="numeric"></label>
+      </div>
+      <div class="pie-form">
+        <button class="bt" type="submit">Guardar carga</button>
+        <button class="bt bt--fino" type="button" data-cb-cerrar>Cancelar</button>
+        <span class="mensaje" id="cb-m-form"></span>
+      </div>
+    </form></section>`;
+}
+
+function cbCamionetas(patentes) {
+  const vs = CB.datos.vehiculos;
+  return `<section class="caja">
+    <div class="caja__tit"><h2>Camionetas</h2>
+      <span class="nota">El chofer habitual se usa en las cargas que no dicen quién manejaba.</span></div>
+    <div class="desliza"><table class="cb-veh"><thead><tr><th>Patente</th><th>Descripción</th><th>Chofer habitual</th><th></th></tr></thead><tbody>
+      ${vs.map(v => `<tr data-cb-veh="${esc(v.patente)}">
+        <td><b>${esc(v.patente)}</b></td>
+        <td><input class="cb-in" name="descripcion" value="${esc(v.descripcion || "")}" placeholder="Hilux blanca"></td>
+        <td><input class="cb-in" name="chofer" value="${esc(v.chofer || "")}" placeholder="Nombre del chofer"></td>
+        <td><button class="bt bt--fino bt--chico" type="button" data-cb-guardar-veh>Guardar</button></td></tr>`).join("")}
+      <tr data-cb-veh="">
+        <td><input class="cb-in" name="patente" placeholder="Nueva patente"></td>
+        <td><input class="cb-in" name="descripcion" placeholder="Descripción"></td>
+        <td><input class="cb-in" name="chofer" placeholder="Chofer habitual"></td>
+        <td><button class="bt bt--chico" type="button" data-cb-guardar-veh>Agregar</button></td></tr>
+    </tbody></table></div>
+    <div class="pie-form"><button class="bt bt--fino" type="button" data-cb-cerrar>Cerrar</button>
+      <span class="mensaje" id="cb-m-veh"></span></div>
+  </section>`;
+}
+
+function cbImportador() {
+  const im = CB.importar;
+  const filas = im.encabezados ? cbMapear(im) : [];
+  const validas = filas.filter(f => !f.error);
+  const malas = filas.filter(f => f.error);
+  const suma = validas.reduce((a, f) => a + f.monto, 0);
+  return `<section class="caja">
+    <div class="caja__tit"><h2>Importar informe de Copec Empresa</h2>
+      <span class="nota">Lo que ya esté no se duplica: se puede volver a importar el mismo mes.</span></div>
+    ${im.resultado ? `<div style="padding:16px 16px 0">${aviso(im.resultado.errores.length ? "ojo" : "bien",
+        `${im.resultado.creadas} cargas nuevas, ${im.resultado.ya_estaban} ya estaban. `,
+        (im.resultado.vehiculos_nuevos ? `${im.resultado.vehiculos_nuevos} camionetas nuevas: asígneles su chofer en «Camionetas». ` : "")
+        + (im.resultado.errores.length ? `${im.resultado.errores.length} filas no se cargaron.` : ""))}</div>` : ""}
+    <div class="rejilla">
+      <label class="campo" style="grid-column:span 2"><span>Informe de transacciones (Excel o CSV)</span>
+        <input type="file" id="cb-archivo" accept=".xlsx,.xls,.csv,.txt"></label>
+      <p class="nota" style="grid-column:1/-1;margin:0">En el portal Copec Empresa: Reportes → Transacciones → elija el periodo → Descargar Excel.
+        Si las columnas no se reconocen solas, elíjalas abajo.</p>
+    </div>
+    ${im.encabezados ? `
+      <div class="caja__tit" style="border-top:1px solid var(--borde-suave)"><h2 style="font-size:1rem">Columnas</h2>
+        <span class="nota">${filas.length} filas · ${validas.length} listas por ${clp(suma)}${malas.length ? ` · ${malas.length} con problema` : ""}</span></div>
+      <div class="rejilla">
+        ${CB_CAMPOS.map(([k, rot]) => `<label class="campo"><span>${rot}</span>
+          <select data-cb-col="${k}"><option value="">— No viene —</option>
+            ${im.encabezados.map((h, i) => `<option value="${i}"${im.mapa[k] === i ? " selected" : ""}>${esc(h || `Columna ${i + 1}`)}</option>`).join("")}
+          </select></label>`).join("")}
+      </div>
+      ${filas.length ? `<div class="desliza"><table class="cb-prev"><thead><tr><th>Fila</th><th>Fecha</th><th>Patente</th><th>Conductor</th>
+        <th class="num">Litros</th><th class="num">Monto</th><th>Estado</th></tr></thead><tbody>
+        ${[...malas.slice(0, 5), ...validas.slice(0, 8 - Math.min(5, malas.length))].map(f => `<tr>
+          <td>${f.fila}</td><td>${f.fecha ? new Date(f.fecha).toLocaleString("es-CL", { dateStyle: "short", timeStyle: "short" }) : "—"}</td>
+          <td>${esc(f.patente || "—")}</td><td>${esc(f.chofer || "—")}</td>
+          <td class="num">${f.litros != null ? cbLitros(f.litros) : "—"}</td><td class="num">${f.monto ? clp(f.monto) : "—"}</td>
+          <td>${f.error ? `<span class="sello e-solicitar_oc">${esc(f.error)}</span>` : '<span class="sello e-cerrado">Lista</span>'}</td></tr>`).join("")}
+        </tbody></table></div>` : ""}` : ""}
+    <div class="pie-form">
+      ${validas.length ? `<button class="bt" type="button" id="cb-cargar">Importar ${validas.length} cargas</button>` : ""}
+      <button class="bt bt--fino" type="button" id="cb-imp-cerrar">Cerrar</button>
+      <span class="mensaje" id="cb-m-imp"></span>
+    </div>
+  </section>`;
+}
+
+/* ---------- lectura del informe ---------- */
+
+/** Un número escrito a la chilena: «$52.340», «45,32», «1.234,5». Los montos
+ *  no llevan decimales, así que en ellos un punto es siempre separador de miles. */
+function cbNumero(v, esMonto) {
+  if (v == null || v === "") return null;
+  if (typeof v === "number") return v;
+  let s = String(v).replace(/[$\s]/g, "").replace(/[^\d.,-]/g, "");
+  if (!s) return null;
+  if (s.includes(",") && s.includes(".")) s = s.replace(/\./g, "").replace(",", ".");
+  else if (s.includes(",")) s = s.replace(",", ".");
+  else if (esMonto || /^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
+  const n = Number(s);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+/** Fecha del informe: celda de fecha de Excel, número de serie, o texto
+ *  dd-mm-aaaa / dd/mm/aaaa / aaaa-mm-dd, con o sin hora. La hora puede venir
+ *  en otra columna. Devuelve un Date en la hora de Chile (la del navegador). */
+function cbFecha(v, hora) {
+  let d = null;
+  const serial = n => { const ms = Math.round((n - 25569) * 86400e3), u = new Date(ms);
+    return new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate(), u.getUTCHours(), u.getUTCMinutes(), u.getUTCSeconds()); };
+  if (v instanceof Date && !isNaN(v)) d = new Date(v);
+  else if (typeof v === "number" && v > 20000) d = serial(v);
+  else if (v) {
+    const s = String(v).trim();
+    let m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+    if (m) {
+      const a = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+      d = new Date(a, Number(m[2]) - 1, Number(m[1]), Number(m[4] || 0), Number(m[5] || 0), Number(m[6] || 0));
+    } else if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/))) {
+      d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] || 0), Number(m[5] || 0), Number(m[6] || 0));
+    }
+  }
+  if (!d || isNaN(d)) return null;
+  if (hora != null && hora !== "") {
+    let h = null, mi = 0, se = 0;
+    if (hora instanceof Date) { h = hora.getHours(); mi = hora.getMinutes(); se = hora.getSeconds(); }
+    else if (typeof hora === "number" && hora < 1) { const t = Math.round(hora * 86400); h = Math.floor(t / 3600); mi = Math.floor(t % 3600 / 60); se = t % 60; }
+    else { const m = String(hora).match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/); if (m) { h = +m[1]; mi = +m[2]; se = +(m[3] || 0); } }
+    if (h != null) d.setHours(h, mi, se, 0);
+  }
+  return d;
+}
+
+/** Busca la fila de títulos (la primera con dos columnas reconocibles) y adivina las columnas. */
+function cbLeerTabla(aoa) {
+  const filas = aoa.filter(f => f.some(c => String(c ?? "").trim()));
+  const reconoce = c => Object.values(CB_SINONIMOS).some(sin => sin.includes(cbClave(c)));
+  let fila = filas.findIndex(f => f.filter(reconoce).length >= 2);
+  if (fila < 0) fila = 0;
+  const encabezados = filas[fila].map(c => String(c ?? "").trim());
+  const mapa = {};
+  for (const [k, sin] of Object.entries(CB_SINONIMOS)) {
+    let i = encabezados.findIndex((h, j) => sin.includes(cbClave(h)) && !Object.values(mapa).includes(j));
+    if (i < 0) i = encabezados.findIndex((h, j) => sin.some(s => s.length > 4 && cbClave(h).includes(s)) && !Object.values(mapa).includes(j));
+    if (i >= 0) mapa[k] = i;
+  }
+  return { encabezados, mapa, filas: filas.slice(fila + 1), primera: fila + 2 };
+}
+
+function cbMapear(im) {
+  const col = (f, k) => im.mapa[k] != null ? f[im.mapa[k]] : null;
+  return im.filas.map((f, i) => {
+    const d = cbFecha(col(f, "fecha"), col(f, "hora"));
+    const monto = cbNumero(col(f, "monto"), true), litros = cbNumero(col(f, "litros"), false);
+    const txt = k => { const v = col(f, k); return v == null ? "" : String(v).trim(); };
+    const r = { fila: im.primera + i, fecha: d ? d.toISOString() : null, patente: txt("patente"), chofer: txt("chofer"),
+      litros: litros == null || isNaN(litros) ? null : litros, monto: monto == null || isNaN(monto) ? null : Math.round(Math.abs(monto)),
+      producto: txt("producto"), estacion: txt("estacion"), odometro: cbNumero(col(f, "odometro"), true),
+      tarjeta: txt("tarjeta").replace(/\D/g, "").slice(-4), documento: txt("documento") };
+    if (r.odometro != null && isNaN(r.odometro)) r.odometro = null;
+    if (!r.fecha) r.error = "Sin fecha";
+    else if (!r.monto) r.error = "Sin monto";
+    /* Las filas de total que traen muchos informes al final: sin fecha o con
+       la palabra «total» en alguna celda. */
+    if (f.some(c => /^\s*total/i.test(String(c ?? "")))) r.error = "Fila de total";
+    return r;
+  }).filter(r => r.error !== "Fila de total");
+}
+
+function cbConectar() {
+  const recargar = () => { cbPintar(); };
+  $("#cb-anio").onchange = e => { CB.anio = Number(e.target.value); CB.verCargas = 50; recargar(); };
+  $("#cb-patente").onchange = e => { CB.patente = e.target.value; recargar(); };
+  $("#cb-chofer").onchange = e => { CB.chofer = e.target.value; recargar(); };
+  $("#cb-nueva").onclick = () => { CB.panel = CB.panel === "nueva" ? null : "nueva"; CB.importar = null; recargar(); };
+  $("#cb-camionetas").onclick = () => { CB.panel = CB.panel === "camionetas" ? null : "camionetas"; CB.importar = null; recargar(); };
+  $("#cb-imp").onclick = () => { CB.importar = CB.importar ? null : {}; CB.panel = null; CB.aviso = null; recargar(); };
+  for (const b of document.querySelectorAll("[data-cb-cerrar]")) b.onclick = () => { CB.panel = null; recargar(); };
+  const mas = $("#cb-mas");
+  if (mas) mas.onclick = () => { CB.verCargas += 200; recargar(); };
+  for (const b of document.querySelectorAll("[data-cb-filtro]")) b.onclick = () => {
+    const k = b.dataset.cbFiltro === "patente" ? "patente" : "chofer", v = b.dataset.valor;
+    CB[k] = CB[k] === v ? "" : v;
+    recargar();
+  };
+
+  /* La etiqueta al pasar el puntero (o al enfocar con el teclado) sobre un mes. */
+  const tip = $("#cb-tip");
+  for (const c of document.querySelectorAll("[data-tip]")) {
+    const mostrar = () => {
+      tip.innerHTML = c.dataset.tip; tip.hidden = false;
+      const r = c.getBoundingClientRect(), t = tip.getBoundingClientRect();
+      tip.style.left = Math.max(8, Math.min(innerWidth - t.width - 8, r.left + r.width / 2 - t.width / 2)) + "px";
+      tip.style.top = Math.max(8, r.top - t.height - 8) + "px";
+    };
+    c.onmouseenter = mostrar; c.onfocus = mostrar;
+    c.onmouseleave = c.onblur = () => { tip.hidden = true; };
+  }
+
+  for (const b of document.querySelectorAll("[data-cb-borrar]")) b.onclick = async () => {
+    const c = CB.datos.cargas.find(x => x.id === Number(b.dataset.cbBorrar));
+    if (!c || !confirm(`¿Borrar la carga de ${clp(c.monto)} del ${new Date(c.fecha).toLocaleDateString("es-CL")}${c.patente ? ` (${c.patente})` : ""}? No se puede deshacer.`)) return;
+    try { await pedir(`/combustible/${c.id}`, { method: "DELETE" }); await pintarCombustible(["bien", "Carga borrada.", ""]); }
+    catch (e) { recado(e.message); }
+  };
+
+  const f = $("#cb-form");
+  if (f) f.onsubmit = async ev => {
+    ev.preventDefault();
+    const m = $("#cb-m-form"), bt = f.querySelector("button[type=submit]");
+    const c = Object.fromEntries(new FormData(f));
+    c.fecha = new Date(c.fecha).toISOString();
+    c.monto = cbNumero(c.monto, true); c.litros = cbNumero(c.litros, false); c.odometro = cbNumero(c.odometro, true);
+    decir(m, "Guardando…"); bt.disabled = true;
+    try {
+      await pedir("/combustible", { method: "POST", body: JSON.stringify(c) });
+      CB.panel = null;
+      await pintarCombustible(["bien", "Carga registrada.", ""]);
+    } catch (e) { decir(m, e.message, "error"); bt.disabled = false; }
+  };
+
+  for (const b of document.querySelectorAll("[data-cb-guardar-veh]")) b.onclick = async () => {
+    const tr = b.closest("tr"), m = $("#cb-m-veh");
+    const val = n => tr.querySelector(`[name=${n}]`)?.value ?? "";
+    const c = { patente: tr.dataset.cbVeh || val("patente"), descripcion: val("descripcion"), chofer: val("chofer") };
+    decir(m, "Guardando…"); b.disabled = true;
+    try {
+      await pedir("/combustible/vehiculos", { method: "POST", body: JSON.stringify(c) });
+      CB.datos = await pedir("/combustible");
+      recargar();
+      decir($("#cb-m-veh"), `Guardado: ${c.patente.toUpperCase()}`);
+    } catch (e) { decir(m, e.message, "error"); b.disabled = false; }
+  };
+
+  if (!CB.importar) return;
+  const m = $("#cb-m-imp");
+  $("#cb-imp-cerrar").onclick = () => { CB.importar = null; recargar(); };
+  $("#cb-archivo").onchange = async e => {
+    const a = e.target.files[0];
+    if (!a) return;
+    decir(m, "Leyendo…");
+    try {
+      let aoa;
+      if (/\.(csv|txt)$/i.test(a.name)) {
+        const buf = await a.arrayBuffer();
+        let txt = new TextDecoder("utf-8").decode(buf);
+        if (txt.includes("�")) txt = new TextDecoder("windows-1252").decode(buf);
+        aoa = maPartirTexto(txt);
+      } else {
+        await cargarScript(SHEETJS, "el lector de Excel");
+        const libro = window.XLSX.read(await a.arrayBuffer(), { type: "array", cellDates: true });
+        const hoja = libro.Sheets[libro.SheetNames[0]];
+        aoa = window.XLSX.utils.sheet_to_json(hoja, { header: 1, raw: true, defval: "" });
+      }
+      if (!aoa.length) { decir(m, "El archivo no trae filas", "error"); return; }
+      CB.importar = cbLeerTabla(aoa);
+      recargar();
+    } catch (err) { decir(m, "No se pudo leer el archivo: " + err.message, "error"); }
+  };
+  for (const s of document.querySelectorAll("[data-cb-col]")) s.onchange = () => {
+    const k = s.dataset.cbCol, v = s.value === "" ? null : Number(s.value);
+    for (const [kk, vv] of Object.entries(CB.importar.mapa)) if (vv === v && kk !== k) delete CB.importar.mapa[kk];
+    if (v == null) delete CB.importar.mapa[k]; else CB.importar.mapa[k] = v;
+    recargar();
+  };
+  const bt = $("#cb-cargar");
+  if (bt) bt.onclick = async () => {
+    const filas = cbMapear(CB.importar).filter(f => !f.error);
+    decir(m, `Importando ${filas.length}…`); bt.disabled = true;
+    try {
+      const r = await pedir("/combustible/importar", { method: "POST", body: JSON.stringify({ filas }) });
+      CB.datos = await pedir("/combustible");
+      CB.importar = { resultado: r };
+      const anios = cbAnios();
+      if (!anios.includes(CB.anio)) CB.anio = anios[0];
+      recargar();
+    } catch (e) { decir(m, e.message, "error"); bt.disabled = false; }
+  };
+}
+
 const VISTAS = {
   /* La portada la ve toda cuenta de oficina: lo que muestra adentro se filtra
      por permiso. Va con la lista de módulos de oficina y no sin módulo, para
@@ -6197,6 +6727,9 @@ const VISTAS = {
      quien las toca sigue siendo la pestaña Trabajadores, que pide `personal`:
      Joaquín no perdió ningún botón de los que ya usaba. */
   usuarios: { rotulo: "Usuarios", pintar: pintarUsuarios, modulo: "usuarios" },
+  /* Combustible (08-12-2026): las cargas de la tarjeta Copec Empresa, por
+     camioneta, por chofer y por mes. Lo abre el permiso `flota`. */
+  combustible: { rotulo: "Combustible", pintar: pintarCombustible, modulo: "flota" },
   /* Personas —RRHH, Fichas, Documentos, Sueldos y Carga masiva— se mudó a
      rrhh.seggarridos.com y NO se dejó una copia acá: dos copias de la misma
      pantalla se separan solas, que es lo que ya pasó tres veces en este
@@ -6217,14 +6750,24 @@ const VISTAS = {
 
    El orden de acá manda también para qué se abre al entrar: la primera
    sección que la cuenta pueda ver. */
+/* Desde el 08-12-2026 cada grupo lleva un ícono y se pliega (ver plegado en
+   comun.js). Compras y Registros se juntaron: eran tres secciones en dos
+   grupos y las tres son de la misma persona. Flota es nuevo, con Combustible. */
 const GRUPOS = [
-  { rotulo: "Espacio de trabajo", vistas: ["inicio", "tareas"] },
-  { rotulo: "Cobranza",    vistas: ["panel", "calendario", "notas", "pagos", "bitacora"] },
-  { rotulo: "Comercial",   vistas: ["contactos", "cotizaciones"] },
-  { rotulo: "Operaciones", vistas: ["planilla", "servicio", "instalaciones", "extra", "rotacion", "libro", "trabajadores"] },
-  { rotulo: "Compras",     vistas: ["compras"] },
-  { rotulo: "Registros",   vistas: ["clientes", "proveedores"] },
-  { rotulo: "Sistema",     vistas: ["usuarios"] },
+  { rotulo: "Espacio de trabajo", vistas: ["inicio", "tareas"],
+    icono: '<path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H15v-6H9v6H5.5A1.5 1.5 0 0 1 4 19Z"/>' },
+  { rotulo: "Cobranza",    vistas: ["panel", "calendario", "notas", "pagos", "bitacora"],
+    icono: '<path d="M12 3v18M16.5 7.5c0-1.9-2-3-4.5-3s-4.5 1.2-4.5 3.2c0 4.6 9 2.4 9 7 0 2-2 3.3-4.5 3.3s-4.5-1.1-4.5-3"/>' },
+  { rotulo: "Comercial",   vistas: ["contactos", "cotizaciones"],
+    icono: '<path d="M6 18 18 6M9 6h9v9"/>' },
+  { rotulo: "Operaciones", vistas: ["planilla", "servicio", "instalaciones", "extra", "rotacion", "libro", "trabajadores"],
+    icono: '<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6L12 3Z"/>' },
+  { rotulo: "Flota",       vistas: ["combustible"],
+    icono: '<path d="M4 20V5.5A1.5 1.5 0 0 1 5.5 4h7A1.5 1.5 0 0 1 14 5.5V20M3 20h12M6.5 8h5M14 10h2a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 0 3 0V8l-3-3"/>' },
+  { rotulo: "Compras y registros", vistas: ["compras", "clientes", "proveedores"],
+    icono: '<rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/>' },
+  { rotulo: "Sistema",     vistas: ["usuarios"],
+    icono: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M2.5 12h3M18.5 12h3M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/>' },
 ];
 
 /** Cambiar de sección descarta lo marcado: las acciones de la barra no aplican
