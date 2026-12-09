@@ -5295,8 +5295,8 @@ async function pintarTarea(id) {
      /agenda; si la cuenta no ve cobranza, se dice. Las tareas son las reales
      de la tabla `tareas` (ver «Tareas» más arriba).
    · Cada acceso sale solo si la cuenta tiene el permiso de esa pantalla, con
-     la misma regla que la lateral (VISTAS[k].modulo). Contabilidad no está
-     construida en este panel y se muestra como tal, apagada.
+     la misma regla que la lateral (VISTAS[k].modulo). Contabilidad es su
+     propia página (/contabilidad, 09-12-2026) y la abre facturación.
    · Los accesos llevan a las pantallas que ya existen: no hay copias. */
 
 const ICONO_INICIO = {
@@ -5328,11 +5328,10 @@ function accesosInicio() {
   if (ventas) A.push({ k: "ventas", tit: "Ventas", sub: "Contactos web y cotizaciones", vista: ventas, tono: "cian" });
   const oper = abreVista("servicio") ? "servicio" : abreVista("libro") ? "libro" : abreVista("rotacion") ? "rotacion" : null;
   if (oper) A.push({ k: "operaciones", tit: "Operaciones", sub: "Servicios, turnos y asistencia", vista: oper, tono: "violeta" });
-  // Contabilidad no tiene pantalla en este panel. Se muestra apagada a quien
-  // trabaja con la plata de la empresa, para que se sepa que falta y no que
-  // se perdió.
-  if (tienePermiso("facturacion", "usuarios")) {
-    A.push({ k: "contabilidad", tit: "Contabilidad", sub: "Todavía no está en este panel", tono: "ambar", falta: true });
+  // Contabilidad vive en su propia página (public/contabilidad.html): lee el
+  // Sistema Contable y la abre facturación, con la misma regla de la lateral.
+  if (abreVista("contabilidad")) {
+    A.push({ k: "contabilidad", tit: "Contabilidad", sub: "Banco, resultados, flujo de caja y deudores", href: "/contabilidad", tono: "ambar" });
   }
   // Personas vive en su propia página (/rrhh): se entra con RRHH, Prevención
   // (documentos) o remuneraciones, igual que allá.
@@ -6182,6 +6181,9 @@ const VISTAS = {
   /* La nota de venta es su propia página (public/notas-venta.html): arma el PDF
      en el navegador y usa la misma sesión. Desde acá solo se abre. */
   notas: { rotulo: "Notas de venta", pintar: () => { location.href = "/notas-venta"; }, modulo: "facturacion" },
+  /* Contabilidad (09-12-2026) también es su propia página: lee el Sistema
+     Contable a través del Worker (src/contabilidad.js) con la misma sesión. */
+  contabilidad: { rotulo: "Contabilidad", pintar: () => { location.href = "/contabilidad"; }, modulo: "facturacion" },
   proveedores: { rotulo: "Proveedores", pintar: pintarProveedores, modulo: "maestros" },
   trabajadores: { rotulo: "Trabajadores", pintar: pintarTrabajadores, modulo: "personal" },
   libro: { rotulo: "Asistencia", pintar: pintarLibro, modulo: "personal" },
@@ -6220,6 +6222,7 @@ const VISTAS = {
 const GRUPOS = [
   { rotulo: "Espacio de trabajo", vistas: ["inicio", "tareas"] },
   { rotulo: "Cobranza",    vistas: ["panel", "calendario", "notas", "pagos", "bitacora"] },
+  { rotulo: "Contabilidad", vistas: ["contabilidad"] },
   { rotulo: "Comercial",   vistas: ["contactos", "cotizaciones"] },
   { rotulo: "Operaciones", vistas: ["planilla", "servicio", "instalaciones", "extra", "rotacion", "libro", "trabajadores"] },
   { rotulo: "Compras",     vistas: ["compras"] },

@@ -18,7 +18,11 @@
     // caso extremo. Separados por coma. Ver docs.porFirmarEmpresa.
     "FIRMA_EMPRESA_USUARIOS": "jgarridoh,jgarridob",
     // Quiénes aprueban las órdenes de compra emitidas (src/compras.js).
-    "OC_APRUEBAN": "jgarridoh,jgarridob"
+    "OC_APRUEBAN": "jgarridoh,jgarridob",
+    // Contabilidad (src/contabilidad.js): la empresa GLOBSEG SPA en el Sistema
+    // Contable. El token va aparte, como secreto SC_API_TOKEN, nunca acá.
+    "SC_EMPRESA": "43",
+    "SC_API_URL": "https://api.sistemacontable.cl/v1"
   },
   "observability": { "enabled": true },
 
