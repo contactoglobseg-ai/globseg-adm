@@ -417,12 +417,30 @@ const marco = (() => {
       cerrar();
     },
     /** El contenido nuevo entra en vez de aparecer de golpe. */
+    /* La sección que se va se desenfoca y se apaga en 130 ms; recién ahí se
+       pinta la nueva. Sin contenido previo (la primera carga) no hay nada que
+       despedir y no se espera. */
+    salida() {
+      const app = $("#app");
+      if (!app || MENOS_MOVIMIENTO.matches || !app.firstElementChild) return;
+      app.classList.remove("entra");
+      app.classList.add("sale");
+      return new Promise(r => setTimeout(r, 130));
+    },
     entrada() {
       const app = $("#app");
-      if (!app || MENOS_MOVIMIENTO.matches) return;
+      if (!app) return;
+      app.classList.remove("sale");
+      if (MENOS_MOVIMIENTO.matches) return;
+      // Las tarjetas entran en cascada, una tras otra, como en el video.
+      let i = 0;
+      for (const el of app.querySelectorAll(".resumen > div, .ini-caja, .ini-acc")) {
+        el.style.animationDelay = `${Math.min(i++, 12) * 45}ms`;
+      }
       app.classList.remove("entra");
       void app.offsetWidth;   // sin esto la animación no se vuelve a disparar
       app.classList.add("entra");
+      contarCifras(app);
     },
   };
 })();
@@ -446,23 +464,55 @@ function ir(vista) {
   // Varias vistas son asíncronas: si fallan y nadie atrapa el error, la
   // pantalla se queda en blanco sin decir por qué. Mejor mostrar el motivo.
   Promise.resolve()
+    .then(() => marco.salida())
     .then(() => VISTAS[vista].pintar())
     .then(() => marco.entrada())
     .catch(e => {
+      $("#app").classList.remove("sale");
       $("#app").innerHTML = aviso("mal", "No se pudo cargar esta sección", e.message);
     });
 }
 
-/* Los cuatro guardias de la entrada. Están firmes mientras se escribe; cuando el
-   servidor acepta el usuario y la clave saludan los cuatro a la vez, y si la
-   rechaza mueven la cabeza. Cada uno es su propio <svg> para que los giros del
-   brazo se definan en las coordenadas del dibujo (hombro 32,58 y codo 30,84)
-   desde panel.css, sin depender de dónde quede en la fila. */
+/* Las cifras de los resúmenes suben desde cero hasta su valor, en 0,8 s.
+   Solo las que son un número limpio («$ 1.234.567», «12»): si el texto trae
+   otra cosa se deja quieto. Al terminar se repone el texto original tal cual. */
+function contarCifras(raiz) {
+  for (const dd of raiz.querySelectorAll(".resumen dd.num")) {
+    const original = dd.textContent;
+    const m = original.match(/^(\D*?)(\d{1,3}(?:\.\d{3})*|\d+)(\D*)$/);
+    if (!m) continue;
+    const meta = Number(m[2].replace(/\./g, ""));
+    if (!meta) continue;
+    const t0 = performance.now(), dur = 800;
+    const paso = t => {
+      if (!dd.isConnected) return;
+      const p = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+      dd.textContent = p < 1 ? m[1] + Math.round(meta * e).toLocaleString("es-CL") + m[3] : original;
+      if (p < 1) requestAnimationFrame(paso);
+    };
+    requestAnimationFrame(paso);
+  }
+}
+
+/* Los cuatro guardias de la entrada, de pie detrás de la tarjeta.
+ *
+ * Están por capas para mover cada parte sola: `gd-todo` se balancea desde los
+ * pies, `gd-pecho` respira, `gd-cabeza` niega y `gd-brazo`/`gd-antebrazo`
+ * saludan. Cada uno es su propio <svg> para que los giros se definan en las
+ * coordenadas del dibujo (pies 50,182 · cintura 50,116 · hombro 32,58 · codo
+ * 30,84) desde panel.css, sin depender de dónde quede en la fila.
+ *
+ * La secuencia la manda `pintarIngreso` con clases en `.puerta`:
+ *   reposo → (clave mala) niega → reposo
+ *   reposo → (clave buena) saluda → firmes → acerca → se recarga el panel
+ * Solo se animan transform y opacity, para ir a 60 cuadros por segundo. */
 const GUARDIA = `<svg class="guardia" viewBox="0 0 100 186" aria-hidden="true" focusable="false">
+ <g class="gd-todo">
   <path class="gd-o" d="M37.5 116 L37 176 L49.5 176 L50 124 L50.5 176 L63 176 L62.5 116 Z"/>
   <path class="gd-o" d="M36 176 L49.5 176 L49.5 182 L32 182 Q32 177 36 176 Z"/>
   <path class="gd-o" d="M64 176 L50.5 176 L50.5 182 L68 182 Q68 177 64 176 Z"/>
-  <rect class="gd-o" x="46" y="45" width="8" height="10"/>
+  <g class="gd-pecho">
+  <rect class="gd-piel" x="46" y="45" width="8" height="10"/>
   <path class="gd-o" d="M31 56 Q50 50 69 56 L67 116 L33 116 Z"/>
   <path class="gd-corbata" d="M48.4 60 L51.6 60 L53.4 96 L50 100 L46.6 96 Z"/>
   <path class="gd-o" d="M44 52 L50 60 L45 63.5 Z"/><path class="gd-o" d="M56 52 L50 60 L55 63.5 Z"/>
@@ -472,10 +522,12 @@ const GUARDIA = `<svg class="guardia" viewBox="0 0 100 186" aria-hidden="true" f
   <rect class="gd-presilla" x="30" y="53.5" width="10" height="4.5" rx="1"/>
   <rect class="gd-presilla" x="60" y="53.5" width="10" height="4.5" rx="1"/>
   <rect class="gd-cinto" x="33" y="110" width="34" height="6"/><rect class="gd-o" x="46.5" y="110.5" width="7" height="5" rx="1"/>
+  <rect class="gd-radio" x="60.5" y="104" width="5" height="9" rx="1"/><path class="gd-antena" d="M64 104 V97"/>
+  <path class="gd-galon" d="M66.6 76 l3.4 -1.4 l3.4 1.4 M66.6 79 l3.4 -1.4 l3.4 1.4"/>
   <path class="gd-manga" d="M68 58 L70 86 L70 107"/><path class="gd-manga-in" d="M68 58 L70 86 L70 107"/>
-  <path class="gd-l" d="M65.5 104 H74.5"/><ellipse class="gd-o" cx="70" cy="113" rx="3.6" ry="4.8"/>
+  <path class="gd-l" d="M65.5 104 H74.5"/><ellipse class="gd-piel" cx="70" cy="113" rx="3.6" ry="4.8"/>
   <g class="gd-cabeza">
-    <ellipse class="gd-o" cx="50" cy="37" rx="9.5" ry="11"/>
+    <ellipse class="gd-piel" cx="50" cy="37" rx="9.5" ry="11"/>
     <path class="gd-l" d="M40.6 36 Q39 38 40.8 41 M59.4 36 Q61 38 59.2 41"/>
     <path class="gd-cinta" d="M40 23.5 L60 23.5 L60.5 30 Q50 32 39.5 30 Z"/>
     <path class="gd-gorra" d="M34.5 20.5 Q37 13.2 50 12.8 Q63 13.2 65.5 20.5 Q63.5 24.3 60 24.6 L40 24.6 Q36.5 24.3 34.5 20.5 Z"/>
@@ -490,19 +542,30 @@ const GUARDIA = `<svg class="guardia" viewBox="0 0 100 186" aria-hidden="true" f
     <path class="gd-manga" d="M32 58 L30 84"/><path class="gd-manga-in" d="M32 58 L30 84"/>
     <g class="gd-antebrazo">
       <path class="gd-manga" d="M30 84 L30 105"/><path class="gd-manga-in" d="M30 84 L30 105"/>
-      <path class="gd-l" d="M25.5 102 H34.5"/><rect class="gd-o" x="26.5" y="107" width="7" height="11" rx="3.2"/>
+      <path class="gd-l" d="M25.5 102 H34.5"/><rect class="gd-piel" x="26.5" y="107" width="7" height="11" rx="3.2"/>
     </g>
   </g>
+  </g>
+ </g>
 </svg>`;
 
-/* Cuánto dura el saludo antes de entrar al panel. Con movimiento reducido no
-   hay saludo que esperar. */
-function esperaSaludo() {
-  return matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 1500;
-}
+/* Lo que distingue a cada uno: tono de piel, estatura, un detalle del
+   uniforme y desfases para que el reposo no se vea sincronizado. */
+const GUARDIAS = [
+  { piel: "#E9C7A3", alto: .97, extra: "",           resp: 0,    bal: -1.1, no: 0 },
+  { piel: "#B98458", alto: 1.03, extra: "con-radio", resp: -1.3, bal: -3.4, no: 60 },
+  { piel: "#D8A97C", alto: .99, extra: "con-galon",  resp: -2.1, bal: -0.4, no: 30 },
+  { piel: "#8E5E3B", alto: 1.01, extra: "con-radio con-galon", resp: -.7, bal: -2.6, no: 90 },
+];
+
+const MENOS_MOV = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const espera = ms => new Promise(r => setTimeout(r, ms));
 
 function pintarIngreso(mensaje) {
-  document.body.innerHTML = `<div class="puerta"><div class="guardias" aria-hidden="true">${GUARDIA.repeat(4)}</div><div class="puerta__caja">
+  document.body.innerHTML = `<div class="puerta"><div class="escena" aria-hidden="true">
+      <div class="guardias">${GUARDIA.repeat(4)}</div></div>
+    <div class="velo-puerta" aria-hidden="true"></div>
+    <div class="puerta__caja">
     <div class="puerta__tit"><img src="logo.png" alt="">
       <span><b>${esc(MARCA[0])}</b><span>${esc(MARCA[1] || "")}</span></span></div>
     <form id="f-entrar">
@@ -515,6 +578,19 @@ function pintarIngreso(mensaje) {
       <span class="mensaje"></span>
     </form>
   </div></div>`;
+  // Los valores de cada guardia van por CSSOM: la política de seguridad no
+  // deja estilos escritos dentro del HTML.
+  document.querySelectorAll(".guardia").forEach((el, i) => {
+    const g = GUARDIAS[i];
+    if (g.extra) el.classList.add(...g.extra.split(" "));
+    el.style.setProperty("--piel", g.piel);
+    el.style.setProperty("--alto", g.alto);
+    el.style.setProperty("--resp", g.resp + "s");
+    el.style.setProperty("--bal", g.bal + "s");
+    el.style.setProperty("--no", g.no + "ms");
+  });
+  const puerta = document.querySelector(".puerta");
+  const caja = document.querySelector(".puerta__caja");
   const f = document.getElementById("f-entrar");
   if (mensaje) { const m = f.querySelector(".mensaje"); decir(m, mensaje, "error"); }
   f.onsubmit = async ev => {
@@ -523,18 +599,31 @@ function pintarIngreso(mensaje) {
     decir(m, "Entrando…"); bt.disabled = true;
     try {
       await pedir("/sesion", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(f))) });
-      // Datos aceptados: los guardias saludan y recién ahí se entra.
-      const g = document.querySelector(".guardias");
-      if (g) g.classList.add("saluda");
-      decir(m, "Bienvenido");
-      setTimeout(() => location.reload(), esperaSaludo());
     } catch (e) {
+      // Clave mala: niegan con la cabeza y la tarjeta tiembla. Al terminar
+      // vuelven solos al reposo y se puede reintentar de inmediato.
       decir(m, e.message, "error");
-      const g = document.querySelector(".guardias");
-      if (g) { g.classList.remove("niega"); void g.offsetWidth; g.classList.add("niega"); }
+      puerta.classList.remove("niega"); void puerta.offsetWidth; puerta.classList.add("niega");
+      setTimeout(() => puerta.classList.remove("niega"), 1000);
       bt.disabled = false;
       f.clave.value = ""; f.clave.focus();
+      return;
     }
+    // Clave buena: saludo (sube, se mantiene 1 s y baja) mientras la tarjeta
+    // se va hacia arriba; después se acercan a la pantalla y se entra.
+    decir(m, "Bienvenido");
+    if (MENOS_MOV()) {
+      puerta.classList.add("se-va");
+      await espera(350);
+      return location.reload();
+    }
+    puerta.classList.add("saluda", "se-va");
+    await espera(450 + 1000);
+    puerta.classList.replace("saluda", "firmes");
+    await espera(450);
+    puerta.classList.add("acerca");
+    await espera(1200);
+    location.reload();
   };
 }
 
