@@ -753,6 +753,15 @@ async function api(request, env, url, usuario) {
         ...soloHttps(),
       } });
     }
+    // Deshacer una anulación. Anular lo puede cualquiera con RRHH; restaurar,
+    // solo gerencia, que es quien responde si una ficha se perdió.
+    m = sub.match(/^\/fichas-ingreso\/(\d+)\/restaurar$/);
+    if (m && metodo === 'POST') {
+      if (usuario.rol !== 'gerencia') return error('Solo gerencia puede restaurar una ficha anulada', 403);
+      const r = await ing.restaurarEnlace(env, usuario.usuario, Number(m[1]));
+      if (r.error) return error(r.error, r.status);
+      return json(r);
+    }
     m = sub.match(/^\/fichas-ingreso\/(\d+)\/aceptar$/);
     if (m && metodo === 'POST') {
       const r = await ing.aceptarFicha(env, usuario.usuario, Number(m[1]), cuerpo);

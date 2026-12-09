@@ -376,7 +376,7 @@ export async function listarEnlaces(env) {
     filas = await buscar(env,
       'fichas_ingreso?select=id,trabajador_id,nombre_referencia,rut_esperado,estado,'
       + 'vence_en,enviado_a,nota,creado_por,creado_en,recibido_en,revisado_por,revisado_en,condiciones,'
-      + 'trabajadores(nombre,activo)&order=creado_en.desc&limit=200');
+      + 'nota_revision,trabajadores(nombre,activo)&order=creado_en.desc&limit=200');
   } catch (e) {
     if (faltaTabla(e)) return { fichas: [], sin_tabla: true, aviso: NO_HAY_TABLA.error };
     throw e;
@@ -491,6 +491,38 @@ export async function anularEnlace(env, quien, id, motivo) {
   await anotar(env, quien, 'ficha_ingreso', f.id, 'anuló un enlace de ficha de ingreso',
     f.nombre_referencia);
   return { ok: true };
+}
+
+/**
+ * Deshace una anulación hecha por error. Lo puede hacer solo gerencia (lo
+ * revisa la ruta). La ficha vuelve a donde estaba: si la persona ya la había
+ * mandado, queda «recibida» para revisarla; si no, vuelve a «pendiente» con el
+ * mismo enlace, que sigue sirviendo porque el token no cambia. Si en el tiempo
+ * que estuvo anulada se le pasó el plazo, se le dan los días de siempre desde
+ * hoy: restaurar un enlace para que amanezca vencido no arregla nada.
+ */
+export async function restaurarEnlace(env, quien, id) {
+  const f = await primero(env, `fichas_ingreso?select=*&id=eq.${Math.round(Number(id)) || 0}`);
+  if (!f) return { error: 'Ese enlace no existe', status: 404 };
+  if (f.estado !== 'anulada') return { error: 'Esa ficha no está anulada', status: 409 };
+
+  const estado = f.recibido_en ? 'recibida' : 'pendiente';
+  const cambios = { estado, revisado_por: null, revisado_en: null, nota_revision: null };
+  let alargado = false;
+  if (estado === 'pendiente' && Date.parse(f.vence_en) <= Date.now()) {
+    cambios.vence_en = new Date(Date.now() + DIAS_POR_DEFECTO * 86400000).toISOString();
+    alargado = true;
+  }
+  // El filtro repite el estado: si dos personas aprietan a la vez, la segunda
+  // no pisa nada.
+  const filas = await actualizar(env, `fichas_ingreso?id=eq.${f.id}&estado=eq.anulada`, cambios);
+  if (Array.isArray(filas) && !filas.length) return { error: 'Alguien ya la restauró', status: 409 };
+
+  await anotar(env, quien, 'ficha_ingreso', f.id, 'restauró un enlace de ficha de ingreso',
+    `${f.nombre_referencia} · había anulado ${f.revisado_por || '—'}`
+    + `${f.nota_revision ? ` («${f.nota_revision}»)` : ''} · vuelve a ${estado}`
+    + `${alargado ? `, vence ${cambios.vence_en.slice(0, 10)}` : ''}`);
+  return { ok: true, estado, vence_en: cambios.vence_en || f.vence_en };
 }
 
 /**
