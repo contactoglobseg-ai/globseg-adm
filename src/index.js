@@ -35,6 +35,7 @@ import * as tareas from './tareas.js';
 import * as compras from './compras.js';
 import * as maestros from './maestros.js';
 import * as notasVenta from './notas.js';
+import * as contab from './contabilidad.js';
 import { redireccionHttps, cabecerasSeguridad, conCabeceras, soloHttps }
   from './seguridad.js';
 import { ipDe, huellaDe, revisarLimite, limpiarHuellas, MENSAJES as MENSAJES_LIMITE,
@@ -1553,6 +1554,33 @@ async function api(request, env, url, usuario) {
     if (metodo === 'POST') {
       const r = await notasVenta.crear(env, usuario.usuario, usuario.nombre, cuerpo);
       return r.error ? error(r.error, r.status) : json(r, 201);
+    }
+    return error('Ruta no encontrada', 404);
+  }
+
+  /**
+   * Contabilidad (09-12-2026): lo que dice el Sistema Contable, leído con su
+   * API al abrir la pantalla. La abre facturación, igual que Cobranza. Las
+   * cifras no se guardan; lo que se guarda es la clasificación de gastos y las
+   * provisiones del flujo de caja. Ver src/contabilidad.js.
+   */
+  if (ruta === '/contabilidad/datos' || ruta === '/contabilidad/flujo') {
+    if (!puede(usuario, 'facturacion')) return error('Sin acceso a este módulo', 403);
+    if (ruta === '/contabilidad/datos' && metodo === 'GET') {
+      if (!contab.configurada(env)) {
+        return json({ sin_token: true,
+                      aviso: 'Falta el token del Sistema Contable (secreto SC_API_TOKEN del Worker). Ver COMO-ACTIVAR-CONTABILIDAD.md.' }, 503);
+      }
+      return json(await contab.datos(env, { anio: url.searchParams.get('anio'),
+                                            refrescar: url.searchParams.get('refrescar') === '1' }));
+    }
+    if (ruta === '/contabilidad/flujo') {
+      if (!(await contab.tablaLista(env))) {
+        return json({ sin_migracion: true, migracion: contab.MIGRACION,
+                      aviso: `Falta aplicar la migración ${contab.MIGRACION} en Supabase.` }, 503);
+      }
+      if (metodo === 'GET') return json(await contab.leerFlujo(env));
+      if (metodo === 'PUT') return json(await contab.guardarFlujo(env, usuario.usuario, cuerpo));
     }
     return error('Ruta no encontrada', 404);
   }
@@ -3118,6 +3146,11 @@ export default {
       if (!usuario) return error('Sin sesión', 401);
       return await api(request, env, url, usuario);
     } catch (e) {
+      // Las del Sistema Contable traen su mensaje listo: no son de la base.
+      if (e instanceof contab.ErrorContable) {
+        console.error('Sistema Contable:', e.status, e.message);
+        return error(e.message, e.status || 502);
+      }
       if (e instanceof ErrorDatos) {
         console.error('Supabase:', e.status, e.message, JSON.stringify(e.detalle));
         // 42501 es "permission denied" de Postgres. Como al rol público se le
