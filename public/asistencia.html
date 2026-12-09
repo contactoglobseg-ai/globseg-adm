@@ -294,15 +294,16 @@ function pintarIngreso(mensaje) {
       <label class="campo"><span>Usuario</span>
         <input name="usuario" autocomplete="username" autocapitalize="none"
                spellcheck="false" inputmode="text" required autofocus></label>
-      <label class="campo"><span>RUT</span>
+      <label class="campo"><span>Clave</span>
         <input name="clave" type="password" autocomplete="current-password"
                inputmode="text" required></label>
       <button class="bt" type="submit">Entrar</button>
       <span class="recado"></span>
     </form>
     <div class="puerta__aviso">
-      Su clave es su RUT con el dígito verificador, da lo mismo si lo escribe
-      con puntos o sin ellos. Si no sabe su usuario, pídaselo a Joaquín.
+      La primera vez, su clave es su RUT con el dígito verificador (da lo mismo
+      con puntos o sin ellos). Si ya la cambió, use la nueva. Si no sabe su
+      usuario, pídaselo a Joaquín.
     </div>
   </div></div>`;
   const f = $("#f-entrar");

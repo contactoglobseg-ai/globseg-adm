@@ -243,7 +243,7 @@ export async function ingresar(env, nombreUsuario, clave, opciones = {}) {
   // Mismo mensaje exista o no la cuenta: no se confirma qué usuarios hay.
   const generico = {
     error: tabla === 'trabajadores'
-      ? 'Usuario o RUT incorrectos' : 'Usuario o contraseña incorrectos',
+      ? 'Usuario o clave incorrectos' : 'Usuario o contraseña incorrectos',
     status: 401,
   };
   if (!cuenta || !cuenta.activo) {

@@ -297,7 +297,7 @@ export const ingresoGuardia = (env, usuario, clave) =>
   ingresar(env, usuario, clave, {
     tabla: 'trabajadores',
     prepararClave: prepararClaveGuardia,
-    rotuloClave: 'su RUT',
+    rotuloClave: 'su clave',
   });
 
 /**
