@@ -776,6 +776,10 @@ async function cargar(refrescar){
     st.textContent = `${(d.empresa && d.empresa.razonSocial) || 'GLOBSEG SPA'} · Sistema Contable al ${d.corte.split('-').reverse().join('-')} · leído ${fechaHora(d.generado)}${d.desde_cache ? ' (hace menos de 10 min)' : ''}`;
     renderBG(); renderER(); renderDEU(); renderPROV(); renderFC(); RS_DIRTY = true; renderRES();
     if(FC_AVISO) fcStatus(FC_AVISO, 'bad');
+    if(d.diagnostico){
+      console.warn('Contabilidad: los saldos llegaron con una forma que no se reconoce', d.diagnostico);
+      st.textContent = 'Los saldos del Sistema Contable llegaron en un formato que esta página no reconoce: el banco, el balance y el flujo quedan en cero. Avise a quien mantiene adm.';
+    }
   }catch(e){
     const msg = e.status === 401
       ? 'Inicia sesión en el <a class="link" href="/">panel</a> y vuelve a abrir esta página.'

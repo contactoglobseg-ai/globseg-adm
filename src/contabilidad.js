@@ -80,12 +80,67 @@ async function sc(env, ruta, params = {}) {
   throw new ErrorContable('El Sistema Contable no respondió', 502);
 }
 
-/** Las listas vienen dentro de un objeto con nombres que cambian por informe. */
-const lista = (d, ...claves) => {
-  if (Array.isArray(d)) return d;
-  for (const k of claves) if (Array.isArray(d?.[k])) return d[k];
+/**
+ * Las listas vienen dentro de un objeto con nombres que cambian por informe, y
+ * la documentación de la API no los fija («una tabla: lista de filas con
+ * siempre las mismas columnas»). Se acepta la lista en la raíz, bajo varios
+ * nombres conocidos, o como columnas + filas de arreglos, que se arman como
+ * objetos. Si nada calza, se toma la primera lista de objetos que traiga.
+ */
+const CONTENEDORES = ['cuentas', 'filas', 'datos', 'items', 'saldos', 'lineas', 'documentos', 'rows', 'data', 'resultado', 'tabla'];
+function lista(d, ...claves) {
+  if (Array.isArray(d)) return comoObjetos(d, null);
+  if (!d || typeof d !== 'object') return [];
+  const cols = d.columnas || d.columns || d.campos || null;
+  for (const k of [...claves, ...CONTENEDORES]) {
+    if (Array.isArray(d[k])) return comoObjetos(d[k], cols);
+    if (d[k] && typeof d[k] === 'object' && !Array.isArray(d[k])) {
+      const dentro = lista(d[k]);
+      if (dentro.length) return dentro;
+    }
+  }
+  for (const v of Object.values(d)) {
+    if (Array.isArray(v) && v.length && typeof v[0] === 'object') return comoObjetos(v, cols);
+  }
   return [];
+}
+function comoObjetos(filas, cols) {
+  if (!filas.length || !Array.isArray(filas[0])) return filas;
+  const nombres = (cols || []).map((c) => (typeof c === 'string' ? c : c?.nombre || c?.name || c?.campo || ''));
+  return filas.map((f) => Object.fromEntries(f.map((v, i) => [nombres[i] || `c${i}`, v])));
+}
+
+/** Lee un campo de una fila sin importar mayúsculas, tildes ni guiones. */
+const llave = (k) => String(k).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+function campo(fila, ...alias) {
+  if (!fila || typeof fila !== 'object') return undefined;
+  for (const a of alias) if (fila[a] !== undefined) return fila[a];
+  const mapa = {};
+  for (const k of Object.keys(fila)) mapa[llave(k)] = fila[k];
+  for (const a of alias) if (mapa[llave(a)] !== undefined) return mapa[llave(a)];
+  return undefined;
+}
+const num = (v) => {
+  if (typeof v === 'number') return v;
+  if (v === null || v === undefined || v === '') return 0;
+  const n = Number(String(v).replace(/\./g, '').replace(',', '.'));
+  return Number.isFinite(n) ? n : 0;
 };
+/** Una fila de saldos, con los nombres que use la API. */
+const filaSaldo = (cu) => ({
+  codigo: String(campo(cu, 'codigo', 'cuenta', 'codigoCuenta', 'cuentaCodigo', 'cod', 'numeroCuenta') ?? '').trim(),
+  nombre: String(campo(cu, 'nombre', 'nombreCuenta', 'cuentaNombre', 'descripcion', 'glosa') ?? '').trim(),
+  debe: num(campo(cu, 'debe', 'debitos', 'debito', 'cargos')),
+  haber: num(campo(cu, 'haber', 'creditos', 'credito', 'abonos')),
+  saldoFinal: num(campo(cu, 'saldoFinal', 'saldo', 'saldoActual', 'saldoCierre')),
+});
+
+/** Para el diagnóstico: la forma de una respuesta, sin ningún monto. */
+function forma(d) {
+  if (Array.isArray(d)) return { tipo: 'lista', largo: d.length, fila: d[0] && typeof d[0] === 'object' ? (Array.isArray(d[0]) ? 'arreglo' : Object.keys(d[0])) : typeof d[0] };
+  if (d && typeof d === 'object') return { tipo: 'objeto', claves: Object.fromEntries(Object.entries(d).map(([k, v]) => [k, Array.isArray(v) ? forma(v) : (v && typeof v === 'object' ? Object.keys(v) : typeof v)])) };
+  return { tipo: typeof d };
+}
 
 /** Corre las tareas de a `n` a la vez: el límite es por minuto, no por segundo,
  *  pero 17 consultas juntas desde la misma IP es justo lo que se quiere evitar. */
@@ -150,15 +205,14 @@ export async function datos(env, { anio, refrescar } = {}) {
     const cuentas = lista(r[i], 'cuentas', 'filas');
     const fila = {};
     let b = null, c = null;
-    for (const cu of cuentas) {
-      const cod = String(cu.codigo ?? cu.cuenta ?? '');
-      if (cod === '110102') b = Number(cu.saldoFinal) || 0;
-      if (cod === '110101') c = Number(cu.saldoFinal) || 0;
+    for (const cru of cuentas) {
+      const cu = filaSaldo(cru), cod = cu.codigo;
+      if (cod === '110102') b = cu.saldoFinal;
+      if (cod === '110101') c = cu.saldoFinal;
       if (!/^[45]\d+$/.test(cod)) continue;
-      const d = Number(cu.debe) || 0, h = Number(cu.haber) || 0;
-      const v = cod[0] === '4' ? h - d : -(d - h);
+      const v = cod[0] === '4' ? cu.haber - cu.debe : -(cu.debe - cu.haber);
       if (v) fila[cod] = v;
-      nombres[cod] = String(cu.nombre || '').trim();
+      nombres[cod] = cu.nombre;
     }
     mov[m] = fila;
     // Un mes sin movimientos en el banco no lo trae: su saldo es el del mes anterior.
@@ -166,9 +220,9 @@ export async function datos(env, { anio, refrescar } = {}) {
     bancoAnt = banco[m]; cajaAnt = caja[m];
   });
 
-  const anual = lista(r[n], 'cuentas', 'filas').map((cu) => ({
-    c: String(cu.codigo ?? ''), n: String(cu.nombre || '').trim(), s: Number(cu.saldoFinal) || 0,
-  })).filter((x) => x.c && x.s !== 0);
+  const anual = lista(r[n], 'cuentas', 'filas').map(filaSaldo)
+    .map((cu) => ({ c: cu.codigo, n: cu.nombre, s: cu.saldoFinal }))
+    .filter((x) => /^\d+$/.test(x.c) && x.s !== 0);
 
   const er = lista(r[n + 1], 'filas', 'lineas');
 
@@ -181,6 +235,13 @@ export async function datos(env, { anio, refrescar } = {}) {
     deudores: documentos(lista(r[n + 2], 'filas', 'documentos')),
     proveedores: documentos(lista(r[n + 3], 'filas', 'documentos')),
   };
+  // Si los saldos llegaron y no se pudo leer ninguna cuenta, la API cambió de
+  // forma: se devuelve cómo vino (solo nombres de campos, ningún monto) para
+  // poder corregir la lectura, y no se guarda en caché.
+  if (!anual.length) {
+    out.diagnostico = { saldos_anual: forma(r[n]), saldos_mes: forma(r[n - 1]) };
+    return out;
+  }
   if (cache) {
     await cache.put(clave, new Response(JSON.stringify(out), {
       headers: { 'content-type': 'application/json', 'cache-control': `max-age=${CACHE_SEGUNDOS}` },
