@@ -871,3 +871,22 @@ tr.fila--revisar td .sello{margin-top:4px}
 .tr-cuadra dt{color:var(--texto-2)}
 .tr-cuadra dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 .tr-cuadra .tr-cuadra__fin{border-top:1px solid currentColor;padding-top:4px;font-weight:600}
+
+/* «Documentos generados» en grupos (rrhh.html): tres botones con su cantidad
+   que abren una tabla a la vez. */
+.grupos-doc{display:flex;gap:8px;flex-wrap:wrap;padding:0 16px 12px}
+.grupo-doc{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:980px;
+  border:1px solid var(--borde-suave);background:transparent;color:var(--texto-2);
+  font:600 .84rem var(--cuerpo);cursor:pointer;transition:background-color .15s,color .15s,border-color .15s}
+.grupo-doc:hover{background:rgba(128,128,140,.12);color:var(--texto)}
+.grupo-doc b{min-width:24px;padding:1px 8px;border-radius:980px;font-size:.78rem;text-align:center;
+  background:rgba(128,128,140,.16)}
+.grupo-doc--por_firmar b{background:rgba(245,166,35,.24)}
+.grupo-doc--firmado b{background:rgba(0,184,110,.22)}
+.grupo-doc[aria-expanded="true"]{background:var(--acento-suave);color:var(--acento);border-color:var(--acento)}
+.grupos-doc__pista{padding:4px 16px 16px;margin:0}
+
+/* Fichas de ingreso anuladas (solo gerencia las ve, para restaurarlas). */
+details.anuladas{margin:0 16px 14px;border-top:1px solid var(--borde-suave);padding-top:10px}
+details.anuladas summary{cursor:pointer;font-size:.84rem;color:var(--texto-2)}
+details.anuladas table{margin-top:8px}

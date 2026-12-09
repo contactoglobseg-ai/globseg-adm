@@ -1790,7 +1790,30 @@ function seccionIngresos(ingresos) {
            ${ingresos.sin_tabla ? "" : "Genere uno y mándeselo por WhatsApp a quien entra."}</p>`}
     ${viejas ? `<p class="sub" style="padding:0 16px 14px;margin:0">${viejas} más ya aceptadas,
       vencidas o anuladas. Quedan guardadas.</p>` : ""}
+    ${seccionAnuladas(fichas)}
   </section>`;
+}
+
+/* Las anuladas, para deshacer una anulación hecha por error. Solo las ve
+   gerencia, que es quien puede restaurarlas (el servidor lo vuelve a revisar). */
+function seccionAnuladas(fichas) {
+  if (estado.usuario?.rol !== "gerencia") return "";
+  const anuladas = fichas.filter(f => f.estado === "anulada");
+  if (!anuladas.length) return "";
+  return `<details class="anuladas"${RRHH.verAnuladas ? " open" : ""}>
+    <summary>Fichas anuladas (${anuladas.length}) · restaurar si se anuló por error</summary>
+    <div class="desliza"><table class="ingresos">
+      <thead><tr><th>A nombre de</th><th>Anuló</th><th>Motivo</th><th>Tenía datos</th><th></th></tr></thead><tbody>
+      ${anuladas.map(f => `<tr>
+        <td><b>${esc(f.nombre_referencia)}</b>${f.rut_esperado ? `<span class="sub">${esc(f.rut_esperado)}</span>` : ""}</td>
+        <td>${esc(f.revisado_por || "—")}${f.revisado_en ? `<span class="sub">${fecha(f.revisado_en.slice(0, 10))}</span>` : ""}</td>
+        <td>${esc(f.nota_revision || "—")}</td>
+        <td>${f.recibido_en ? "Sí, la había mandado" : "No, no la alcanzó a llenar"}</td>
+        <td class="nowrap"><button class="bt bt--chico" data-restaurar-ingreso="${f.id}"
+          data-nombre="${esc(f.nombre_referencia)}" data-recibida="${f.recibido_en ? 1 : 0}">Restaurar</button></td>
+      </tr>`).join("")}
+    </tbody></table></div>
+  </details>`;
 }
 
 function conectarIngresos() {
@@ -1900,6 +1923,24 @@ function conectarIngresos() {
           body: JSON.stringify({ motivo }) });
         pintarPersonal();
       } catch (e) { alert(e.message); }
+    };
+  });
+  const det = document.querySelector("details.anuladas");
+  if (det) det.ontoggle = () => { RRHH.verAnuladas = det.open; };
+  document.querySelectorAll("[data-restaurar-ingreso]").forEach(b => {
+    b.onclick = async () => {
+      const recibida = b.dataset.recibida === "1";
+      if (!confirm(`¿Restaurar la ficha de ${b.dataset.nombre}?\n\n` + (recibida
+        ? "Ya la había mandado: vuelve a «Llegó: hay que revisarla» con todo lo que escribió."
+        : "Vuelve a «Esperando» y el mismo enlace que se le mandó vuelve a abrir. "
+          + "Si ya había vencido, se le dan 7 días más desde hoy.")
+        + "\n\nQueda anotado en la bitácora quién la restauró.")) return;
+      b.disabled = true;
+      try {
+        await pedir(`/rrhh/fichas-ingreso/${b.dataset.restaurarIngreso}/restaurar`, { method: "POST" });
+        RRHH.verAnuladas = true;
+        pintarPersonal();
+      } catch (e) { alert(e.message); b.disabled = false; }
     };
   });
 }
@@ -4456,6 +4497,10 @@ const DOCS = {
   campos: {},
   previa: null,
   abierto: null,
+  /* Qué grupo de «Documentos generados» está abierto: por_firmar, firmado,
+     anulado o "" (todos cerrados). Parte en «Por firmar», que es lo que más
+     se revisa; se recuerda al volver de «Abrir» un documento. */
+  grupo: "por_firmar",
   /* Lo del anexo. `contrato` es el contrato vigente de la persona elegida, que
      es contra lo que se arma: la pantalla tiene que poder mostrar qué dice hoy
      al lado de cada cosa que se va a cambiar. `contratoDe` evita volver a
@@ -4827,6 +4872,32 @@ function bloqueFiniquito(c) {
       + "y se paga dentro de los diez días hábiles siguientes a la separación (art. 177).")}`;
 }
 
+/* «Documentos generados» en tres grupos que se abren con un clic. Antes era
+   una sola tabla con todo mezclado: con cientos de documentos, lo pendiente
+   quedaba perdido entre los firmados. */
+const GRUPOS_DOC = [["por_firmar", "Por firmar"], ["firmado", "Firmados"], ["anulado", "Anulados"]];
+
+function tablaGenerados(lista) {
+  if (!DOCS.grupo) return `<p class="sub grupos-doc__pista">Elige un grupo para ver sus documentos.</p>`;
+  const filas = lista.filter(d => d.estado === DOCS.grupo);
+  const rotulo = (GRUPOS_DOC.find(g => g[0] === DOCS.grupo) || [, ""])[1].toLowerCase();
+  if (!filas.length) return `<p class="sub grupos-doc__pista">No hay documentos ${rotulo}.</p>`;
+  return `<div class="desliza"><table class="generados">
+    <thead><tr><th>N°</th><th>Documento</th><th>Persona</th><th>Estado</th>
+      <th>Firmas</th><th>Generado</th><th></th></tr></thead><tbody>
+    ${filas.map(d => `<tr>
+      <td class="nowrap"><b>${esc(d.numero)}</b></td>
+      <td>${esc(d.plantilla_nombre)}</td>
+      <td>${esc(d.trabajador || "—")}</td>
+      <td>${selloDoc(d)}</td>
+      <td class="nowrap">${d.firmas} de ${d.firmantes.split(",").length}</td>
+      <td class="nowrap">${fecha(String(d.creado_en).slice(0, 10))}</td>
+      <td class="celda-acciones">
+        <button class="bt bt--fino" type="button" data-abrir="${d.id}">Abrir</button></td>
+    </tr>`).join("")}
+  </tbody></table></div>`;
+}
+
 async function pintarDocumentos() {
   let c;
   try {
@@ -4969,20 +5040,13 @@ async function pintarDocumentos() {
     <section class="caja">
       <div class="caja__tit"><h2>Documentos generados</h2>
         <span class="nota">${lista.length} en total</span></div>
-      ${lista.length ? `<div class="desliza"><table class="generados">
-        <thead><tr><th>N°</th><th>Documento</th><th>Persona</th><th>Estado</th>
-          <th>Firmas</th><th>Generado</th><th></th></tr></thead><tbody>
-        ${lista.map(d => `<tr>
-          <td class="nowrap"><b>${esc(d.numero)}</b></td>
-          <td>${esc(d.plantilla_nombre)}</td>
-          <td>${esc(d.trabajador || "—")}</td>
-          <td>${selloDoc(d)}</td>
-          <td class="nowrap">${d.firmas} de ${d.firmantes.split(",").length}</td>
-          <td class="nowrap">${fecha(String(d.creado_en).slice(0, 10))}</td>
-          <td class="celda-acciones">
-            <button class="bt bt--fino" type="button" data-abrir="${d.id}">Abrir</button></td>
-        </tr>`).join("")}
-      </tbody></table></div>`
+      ${lista.length ? `<div class="grupos-doc">${GRUPOS_DOC.map(([k, rot]) => {
+          const n = lista.filter(d => d.estado === k).length;
+          return `<button type="button" class="grupo-doc grupo-doc--${k}" data-grupo-doc="${k}"
+            aria-expanded="${DOCS.grupo === k}" aria-controls="d-generados">
+            <span>${rot}</span><b>${n}</b></button>`;
+        }).join("")}</div>
+      <div id="d-generados">${tablaGenerados(lista)}</div>`
       : `<p class="sub">Todavía no se ha generado ninguno.</p>`}
     </section>
 
@@ -5105,6 +5169,21 @@ async function pintarDocumentos() {
   for (const b of document.querySelectorAll("[data-abrir]")) {
     b.onclick = () => abrirDocumento(Number(b.dataset.abrir))
       .catch(e => decir($("#m-docs"), e.message, "error"));
+  }
+  // Abrir o cerrar un grupo cambia solo esa tabla: no vuelve a pedir nada.
+  for (const b of document.querySelectorAll("[data-grupo-doc]")) {
+    b.onclick = () => {
+      DOCS.grupo = DOCS.grupo === b.dataset.grupoDoc ? "" : b.dataset.grupoDoc;
+      for (const o of document.querySelectorAll("[data-grupo-doc]")) {
+        o.setAttribute("aria-expanded", String(o.dataset.grupoDoc === DOCS.grupo));
+      }
+      const caja = $("#d-generados");
+      caja.innerHTML = tablaGenerados(lista);
+      for (const x of caja.querySelectorAll("[data-abrir]")) {
+        x.onclick = () => abrirDocumento(Number(x.dataset.abrir))
+          .catch(e => decir($("#m-docs"), e.message, "error"));
+      }
+    };
   }
 
   if (DOCS.previa) pintarPrevia();
