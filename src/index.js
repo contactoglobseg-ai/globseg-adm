@@ -36,6 +36,7 @@ import * as compras from './compras.js';
 import * as maestros from './maestros.js';
 import * as notasVenta from './notas.js';
 import * as contab from './contabilidad.js';
+import * as vac from './vacaciones.js';
 import { redireccionHttps, cabecerasSeguridad, conCabeceras, soloHttps }
   from './seguridad.js';
 import { ipDe, huellaDe, revisarLimite, limpiarHuellas, MENSAJES as MENSAJES_LIMITE,
@@ -822,6 +823,23 @@ async function api(request, env, url, usuario) {
     m = sub.match(/^\/documentos\/(\d+)$/);
     if (m && metodo === 'PATCH') {
       const r = await rrhh.editarDocumento(env, usuario.usuario, Number(m[1]), cuerpo);
+      if (r.error) return error(r.error, r.status);
+      return json(r);
+    }
+
+    // ---------------------------------------------------------- vacaciones
+    //
+    // Las que piden los guardias desde asistencia. Las ve cualquiera con
+    // `rrhh`; aprobar o rechazar, solo VACACIONES_APRUEBAN (José y Joaquín).
+    if (sub === '/vacaciones' && metodo === 'GET') {
+      if (!(await vac.tablaLista(env))) {
+        return json({ sin_migracion: true, aviso: vac.avisoMigracion() }, 503);
+      }
+      return json(await vac.panel(env, usuario.usuario));
+    }
+    m = sub.match(/^\/vacaciones\/(\d+)$/);
+    if (m && metodo === 'POST') {
+      const r = await vac.resolver(env, usuario.usuario, Number(m[1]), cuerpo);
       if (r.error) return error(r.error, r.status);
       return json(r);
     }
@@ -2707,6 +2725,33 @@ async function apiAsistencia(request, env, url) {
       return json({ documentos: [], sin_migracion: true, aviso: docs.avisoMigracion() });
     }
     return json({ documentos: await docs.porFirmarDe(env, trabajador.id) });
+  }
+
+  // ------------------------------------------------------------ vacaciones
+  //
+  // El guardia ve su saldo, pide y retira lo que todavía no le contestan.
+  // Detrás del mismo portón que firmar: con la clave inicial no se llega acá.
+  if (ruta === '/vacaciones' || ruta.startsWith('/vacaciones/')) {
+    if (!(await vac.tablaLista(env))) return error(vac.avisoMigracion(), 503);
+    const t = await primero(env, `trabajadores?select=id,nombre,usuario,fecha_ingreso,`
+      + `feriado_saldo_inicial,feriado_saldo_al,anios_previos&id=eq.${trabajador.id}`);
+    if (ruta === '/vacaciones' && metodo === 'GET') return json(await vac.estadoGuardia(env, t));
+    if (ruta === '/vacaciones/calcular' && metodo === 'GET') {
+      const c = vac.calcular(url.searchParams.get('desde'), url.searchParams.get('hasta'));
+      return c ? json(c) : error('Fechas no válidas', 400);
+    }
+    if (ruta === '/vacaciones' && metodo === 'POST') {
+      const r = await vac.solicitar(env, t, cuerpo);
+      if (r.error) return error(r.error, r.status);
+      return json(r, 201);
+    }
+    const mRet = ruta.match(/^\/vacaciones\/(\d+)\/retirar$/);
+    if (mRet && metodo === 'POST') {
+      const r = await vac.retirar(env, t, Number(mRet[1]));
+      if (r.error) return error(r.error, r.status);
+      return json(r);
+    }
+    return error('Ruta no encontrada', 404);
   }
 
   const mFirma = ruta.match(/^\/documentos\/(\d+)$/);

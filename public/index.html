@@ -4628,11 +4628,15 @@ function plPintarGuardias() {
   $("#pl-guardias").innerHTML = lista.length ? lista.map(g => {
     const n = cuenta.get(g.id) || 0;
     const elegido = PL.elegido && PL.elegido.trab === g.id;
+    // Vacaciones aprobadas que tocan esta semana: esos días el servidor no lo
+    // deja poner en una casilla, y acá se ve antes de intentarlo.
+    const vac = (PL.datos.vacaciones || []).find(v => v.trabajador_id === g.id);
     return `<div class="pl-guardia${elegido ? " pl-elegido" : ""}" draggable="true" data-trab="${g.id}"
         title="${esc(g.nombre)}">
       <span class="pl-guardia__n">${esc(g.nombre)}</span>
       <span class="pl-guardia__d">${n ? `${n} turno${n === 1 ? "" : "s"}` : "sin turnos"}${
         instDe(g.instalacion_id) ? ` · ${esc(instDe(g.instalacion_id))}` : ""}</span>
+      ${vac ? `<span class="pl-guardia__vac">De vacaciones del ${plFecha(vac.desde)} al ${plFecha(vac.hasta)}</span>` : ""}
     </div>`;
   }).join("") : `<p class="sub">Nadie con ese nombre.</p>`;
 }

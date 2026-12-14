@@ -714,6 +714,9 @@ const VISTAS = {
   /* Lo pendiente de cada persona y lo subido a Pronexo (17-11-2026). Es lo
      mismo que llega por correo cada mañana, con los botones para resolverlo. */
   documentacion: { rotulo: "Documentación", pintar: pintarDocumentacion, modulo: "rrhh" },
+  /* Las vacaciones que piden los guardias desde asistencia (14-12-2026). La
+     ve RRHH; aprobar o rechazar, solo José y Joaquín (VACACIONES_APRUEBAN). */
+  vacaciones: { rotulo: "Vacaciones",   pintar: pintarVacacionesRrhh, modulo: "rrhh" },
   personal:   { rotulo: "Fichas",       pintar: pintarPersonal,   modulo: "rrhh" },
   /* Dos permisos porque la usan dos áreas: RRHH emite los contratos y el
      prevencionista hace firmar entregas de EPP y charlas, y no comparten
@@ -744,9 +747,139 @@ const VISTAS = {
    Fichas» en vez de solo «Fichas». */
 const GRUPOS = [
   { rotulo: "Personas",
-    vistas: ["rrhh", "documentacion", "personal", "documentos", "prevencion", "activos", "sueldos",
+    vistas: ["rrhh", "documentacion", "vacaciones", "personal", "documentos", "prevencion", "activos", "sueldos",
              "carga", "transferencias"] },
 ];
+
+// ------------------------------------------------------------------ vacaciones
+/**
+ * Personas → Vacaciones.
+ *
+ * Arriba lo que espera respuesta, con el saldo de cada uno al lado: es lo
+ * único que se necesita para decidir. Abajo lo contestado en los últimos
+ * meses, y al final cuánto le queda a cada guardia activo.
+ */
+const VAC = { busca: "", verTodos: false };
+const ESTADO_VAC = {
+  solicitada: '<span class="sello e-solicitar_oc">Esperando</span>',
+  aprobada: '<span class="sello e-cerrado">Aprobada</span>',
+  rechazada: '<span class="sello e-rechazada">Rechazada</span>',
+  anulada: '<span class="sello e-en_curso">Retirada</span>',
+};
+const diasLindo = n => String(Math.round((Number(n) || 0) * 10) / 10).replace(".", ",");
+const fechaVac = iso => iso ? iso.split("-").reverse().join("-") : "—";
+
+async function pintarVacacionesRrhh(recado) {
+  const caja = $("#app");
+  let D;
+  try { D = await pedir("/rrhh/vacaciones"); } catch (e) {
+    caja.innerHTML = `<section class="caja"><div class="caja__tit"><h2>Vacaciones</h2></div>
+      ${aviso("ojo", "Esta pantalla todavía no se puede usar. ", e.message)}</section>`;
+    return;
+  }
+  const llano = x => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const q = llano(VAC.busca).split(/\s+/).filter(Boolean);
+  const saldos = D.saldos.filter(t => q.every(p => llano(t.nombre).includes(p)));
+
+  const tarjeta = a => `
+    <div class="vac-pend" data-id="${a.id}">
+      <div class="vac-pend__quien"><b>${esc(a.trabajador)}</b>
+        <span class="sub">${esc(a.instalacion || "")}</span></div>
+      <div class="vac-pend__fechas"><b>${fechaVac(a.desde)} al ${fechaVac(a.hasta)}</b>
+        <span class="sub">${diasLindo(a.dias_habiles)} días hábiles · ${a.dias_corridos || "—"} seguidos</span></div>
+      <div class="vac-pend__saldo">${a.saldo ? `Tiene <b>${diasLindo(a.saldo.disponible + a.dias_habiles)}</b>;
+        le quedarían <b>${diasLindo(a.saldo.disponible)}</b>` : ""}</div>
+      ${a.motivo ? `<p class="vac-pend__nota">«${esc(a.motivo)}»</p>` : ""}
+      <p class="sub vac-pend__cuando">Pedida el ${esc(cuando(a.creado_en))}${
+        a.origen === "asistencia" ? " desde asistencia" : ""}</p>
+      ${D.puede_aprobar ? `<div class="vac-pend__acciones">
+        <button class="bt bt--chico" type="button" data-aprobar="${a.id}">Aprobar</button>
+        <button class="bt bt--fino bt--chico" type="button" data-rechazar="${a.id}">Rechazar…</button>
+      </div>` : `<p class="sub">La aprueban José o Joaquín.</p>`}
+    </div>`;
+
+  caja.innerHTML = `
+    <section class="caja">
+      <div class="caja__tit"><h2>Vacaciones por aprobar</h2>
+        <span class="nota">Las piden los guardias desde asistencia, con 30 días de anticipación</span></div>
+      ${recado ? `<div class="vac-recado">${aviso("bien", "", recado)}</div>` : ""}
+      ${D.pendientes.length ? `<div class="vac-pends">${D.pendientes.map(tarjeta).join("")}</div>`
+        : `<p class="vacio">No hay solicitudes esperando respuesta.</p>`}
+      <span class="mensaje" id="m-vac"></span>
+    </section>
+
+    <section class="caja">
+      <div class="caja__tit"><h2>Contestadas</h2><span class="nota">Últimos cuatro meses</span></div>
+      ${D.resueltas.length ? `<div class="desliza"><table class="vac-tabla">
+        <thead><tr><th>Persona</th><th>Fechas</th><th>Días hábiles</th><th>Estado</th>
+          <th>Quién</th><th>Respuesta</th></tr></thead>
+        <tbody>${D.resueltas.map(a => `<tr>
+          <td>${esc(a.trabajador)}</td>
+          <td class="vac-nw">${fechaVac(a.desde)} al ${fechaVac(a.hasta)}</td>
+          <td class="num">${diasLindo(a.dias_habiles)}</td>
+          <td>${ESTADO_VAC[a.estado] || esc(a.estado)}</td>
+          <td>${esc(a.aprobada_por || (a.estado === "anulada" ? "el trabajador" : "—"))}</td>
+          <td class="sub">${esc(a.nota_resolucion || "")}</td></tr>`).join("")}</tbody></table></div>`
+        : `<p class="vacio">Todavía no hay solicitudes contestadas.</p>`}
+    </section>
+
+    <section class="caja">
+      <div class="caja__tit"><h2>Saldo de cada persona</h2>
+        <span class="nota">15 días hábiles por año cumplido, menos lo tomado</span></div>
+      <div class="rejilla"><label class="campo"><span>Buscar</span>
+        <input id="vac-busca" type="search" value="${esc(VAC.busca)}" placeholder="Nombre"></label></div>
+      <div class="desliza"><table class="vac-tabla">
+        <thead><tr><th>Persona</th><th>Puede pedir</th><th>Tomados</th>
+          <th>Esperando</th><th>Suma días el</th></tr></thead>
+        <tbody>${saldos.map(t => `<tr>
+          <td>${esc(t.nombre)}${t.de_vacaciones ? ' <span class="sello e-cerrado">De vacaciones hoy</span>' : ""}
+            <span class="sub vac-sub">${esc(t.instalacion || t.cargo || "")}${t.sin_fecha_ingreso
+              ? ' · <span class="sello e-rechazada">Sin fecha de ingreso</span>'
+              : ` · ingresó el ${fechaVac(t.fecha_ingreso)}`}</span></td>
+          <td class="num"><b>${diasLindo(t.disponible)}</b></td>
+          <td class="num">${diasLindo(t.tomado)}</td>
+          <td class="num">${t.pendiente ? diasLindo(t.pendiente) : "—"}</td>
+          <td class="vac-nw">${t.proximo_anio ? fechaVac(t.proximo_anio) : "—"}</td>
+        </tr>`).join("")}</tbody></table></div>
+    </section>`;
+
+  $("#vac-busca").oninput = e => {
+    VAC.busca = e.target.value;
+    const pos = e.target.selectionStart;
+    pintarVacacionesRrhh().then(() => { const b = $("#vac-busca"); b.focus(); b.setSelectionRange(pos, pos); });
+  };
+  const resolver = async (id, decision, nota) => {
+    const r = await pedir(`/rrhh/vacaciones/${id}`, { method: "POST",
+      body: JSON.stringify({ decision, nota }) });
+    const a = D.pendientes.find(x => String(x.id) === String(id));
+    let msg = `${decision === "aprobar" ? "Aprobadas" : "Rechazadas"}: ${a ? a.trabajador : ""}, `
+      + `${a ? fechaVac(a.desde) + " al " + fechaVac(a.hasta) : ""}.`;
+    if (r.en_planilla && r.en_planilla.length) {
+      msg += ` Ojo: ya estaba en la planilla de turnos ${r.en_planilla.length === 1 ? "un día" : r.en_planilla.length + " días"} `
+        + `(${r.en_planilla.map(p => fechaVac(p.fecha)).join(", ")}). Hay que cambiarlo allá.`;
+    }
+    await pintarVacacionesRrhh(msg);
+  };
+  for (const b of document.querySelectorAll("[data-aprobar]")) {
+    b.onclick = () => {
+      const a = D.pendientes.find(x => String(x.id) === b.dataset.aprobar);
+      if (!confirm(`¿Aprobar las vacaciones de ${a.trabajador}?\n\n${fechaVac(a.desde)} al `
+        + `${fechaVac(a.hasta)} · ${diasLindo(a.dias_habiles)} días hábiles`)) return;
+      b.disabled = true;
+      resolver(a.id, "aprobar").catch(e => { b.disabled = false; decir($("#m-vac"), e.message, "error"); });
+    };
+  }
+  for (const b of document.querySelectorAll("[data-rechazar]")) {
+    b.onclick = () => {
+      const nota = prompt("¿Por qué se rechaza? El guardia va a leer esta respuesta.");
+      if (nota === null) return;
+      if (!nota.trim()) { decir($("#m-vac"), "Para rechazar hay que escribir el motivo.", "error"); return; }
+      b.disabled = true;
+      resolver(b.dataset.rechazar, "rechazar", nota.trim())
+        .catch(e => { b.disabled = false; decir($("#m-vac"), e.message, "error"); });
+    };
+  }
+}
 
 /** Quien entra acá sin el módulo no es alguien a quien le falte una pantalla
  *  por construir: es alguien que se equivocó de puerta. Se le dice eso y se le

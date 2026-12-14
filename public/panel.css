@@ -816,6 +816,7 @@ body.hay-seleccion .recado{bottom:104px}
 .pl-guardia:hover{border-color:var(--acento)}
 .pl-guardia__n{display:block;font-size:.82rem;font-weight:600;line-height:1.25}
 .pl-guardia__d{display:block;font-size:.7rem;color:var(--texto-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pl-guardia__vac{display:block;font-size:.7rem;font-weight:600;color:var(--ambar);margin-top:2px}
 .pl-tabla{flex:1;min-width:0}
 /* Sin scroll lateral: los siete días entran en el ancho que haya. Las columnas
    se reparten en partes iguales y los nombres largos bajan de línea. */
@@ -899,3 +900,19 @@ details.anuladas table{margin-top:8px}
 .firma-guardada img{height:52px;max-width:180px;object-fit:contain;background:#fff;
   border:1px solid var(--borde);border-radius:6px;padding:2px 6px}
 .firma-guardada button{margin-left:auto}
+
+/* Personas → Vacaciones: lo que espera respuesta, en tarjetas. */
+.vac-pends{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;padding:4px 16px 16px}
+.vac-pend{border:1px solid var(--borde);border-radius:var(--r-s);padding:12px 14px;background:var(--sup);
+  display:flex;flex-direction:column;gap:6px}
+.vac-pend b{font-weight:600}
+.vac-pend .sub{display:block;margin:0;font-size:.78rem}
+.vac-pend__fechas b{font-size:1rem}
+.vac-pend__saldo{font-size:.85rem;color:var(--texto-2)}
+.vac-pend__nota{margin:0;font-size:.85rem;font-style:italic;color:var(--texto-2)}
+.vac-pend__acciones{display:flex;gap:8px;margin-top:4px}
+.vac-recado{padding:0 16px}
+.vac-sub{display:block;margin:0;font-size:.74rem}
+.vac-nw{white-space:nowrap}
+/* Cinco o seis columnas cortas: no necesitan los 1080px de las tablas de datos. */
+.desliza table.vac-tabla{min-width:680px}

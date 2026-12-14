@@ -19,6 +19,7 @@
  */
 
 import { buscar, primero, insertar, insertarSinDuplicar, actualizar, borrar, anotar } from './datos.js';
+import { deVacaciones, enSemana } from './vacaciones.js';
 
 export const MIGRACION = '20261127150000_planilla_turnos.sql';
 
@@ -62,11 +63,14 @@ const esPrueba = (i) => /prueba/i.test(i.nombre || '') || /prueba/i.test(i.clien
 export async function semana(env, fecha) {
   const lunes = lunesDe(fecha);
   const domingo = sumar(lunes, 6);
-  const [instalaciones, guardias, asignaciones] = await Promise.all([
+  const [instalaciones, guardias, asignaciones, vacaciones] = await Promise.all([
     buscar(env, 'instalaciones?select=id,nombre,comuna,clientes(nombre)&activa=is.true&order=nombre.asc'),
     buscar(env, 'trabajadores?select=id,nombre,rut,instalacion_id&activo=is.true&cargo=eq.guardia&order=nombre.asc'),
     buscar(env, `planilla_turnos?select=id,fecha,turno,instalacion_id,trabajador_id`
       + `&fecha=gte.${lunes}&fecha=lte.${domingo}&order=id.asc`),
+    // Las aprobadas que tocan la semana: el guardia sale marcado esos días y
+    // no se lo puede poner en una casilla.
+    enSemana(env, lunes, domingo),
   ]);
   return {
     lunes,
@@ -77,6 +81,7 @@ export async function semana(env, fecha) {
     })),
     guardias,
     asignaciones,
+    vacaciones,
   };
 }
 
@@ -109,6 +114,12 @@ const fechaCorta = (iso) => {
   return `${d}-${m}-${a}`;
 };
 
+/** Si el guardia está de vacaciones aprobadas ese día, el mensaje para decirlo. */
+async function vacacionesEse(env, nombre, trabajadorId, fecha) {
+  const v = await deVacaciones(env, trabajadorId, fecha);
+  return v ? `${nombre} está de vacaciones del ${fechaCorta(v.desde)} al ${fechaCorta(v.hasta)}` : null;
+}
+
 /** Poner a un guardia en una casilla. */
 export async function asignar(env, quien, cuerpo) {
   const c = await casillaValida(env, cuerpo);
@@ -117,6 +128,8 @@ export async function asignar(env, quien, cuerpo) {
   const t = Number.isInteger(trabajadorId) && trabajadorId > 0
     ? await primero(env, `trabajadores?select=id,nombre,activo,cargo&id=eq.${trabajadorId}`) : null;
   if (!t || !t.activo) return { error: 'Ese guardia no está activo', status: 400 };
+  const vac = await vacacionesEse(env, t.nombre, t.id, c.fecha);
+  if (vac) return { error: vac, status: 409 };
 
   const ya = await dondeEsta(env, t.id, c.fecha, c.turno);
   if (ya) {
@@ -150,6 +163,10 @@ export async function mover(env, quien, id, cuerpo) {
   if (c.error) return c;
   if (a.fecha === c.fecha && a.turno === c.turno && a.instalacion_id === c.inst.id) {
     return { asignacion: a };
+  }
+  if (c.fecha !== a.fecha) {
+    const vac = await vacacionesEse(env, a.trabajadores?.nombre || 'El guardia', a.trabajador_id, c.fecha);
+    if (vac) return { error: vac, status: 409 };
   }
   const ya = await dondeEsta(env, a.trabajador_id, c.fecha, c.turno, a.id);
   if (ya) {
@@ -199,6 +216,9 @@ export async function copiarAnterior(env, quien, fecha) {
     buscar(env, 'instalaciones?select=id,nombre,clientes(nombre)&activa=is.true'),
     buscar(env, 'trabajadores?select=id&activo=is.true&cargo=eq.guardia'),
   ]);
+  // Quien esté de vacaciones esta semana no se copia esos días.
+  const vacaciones = await enSemana(env, lunes, sumar(lunes, 6));
+  const deVac = (id, f) => vacaciones.some((v) => v.trabajador_id === id && v.desde <= f && v.hasta >= f);
   if (!previas.length) return { error: 'La semana anterior está vacía: no hay nada que copiar', status: 400 };
 
   const validas = new Set(instalaciones.filter((i) => !esPrueba(i)).map((i) => i.id));
@@ -209,7 +229,8 @@ export async function copiarAnterior(env, quien, fecha) {
   for (const p of previas) {
     const f = sumar(p.fecha, 7);
     const clave = `${f}|${p.turno}|${p.trabajador_id}`;
-    if (!validas.has(p.instalacion_id) || !vigentes.has(p.trabajador_id) || ocupado.has(clave)) {
+    if (!validas.has(p.instalacion_id) || !vigentes.has(p.trabajador_id) || ocupado.has(clave)
+        || deVac(p.trabajador_id, f)) {
       saltadas++;
       continue;
     }
