@@ -12,11 +12,19 @@
 
 name: Migraciones
 
+# DESACTIVADO el 14-12-2026: ya no corre solo en cada push. Fallaba siempre
+# (faltaba el secreto SUPABASE_DB_URL) y el historial de Supabase no calza con
+# los archivos de esta carpeta (27 registradas, 45 archivos, con otros
+# números). Con el secreto puesto, `db push` intentaría volver a aplicar
+# migraciones que ya están en producción. Las migraciones se aplican a mano.
+#
+# Para reactivarlo: primero cuadrar el historial (`supabase migration repair`),
+# después poner el secreto, y recién ahí devolver el bloque `push:` de abajo.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'supabase/migrations/**'
+  # push:
+  #   branches: [main]
+  #   paths:
+  #     - 'supabase/migrations/**'
   # Para poder correrlo a mano después de reparar el historial, sin tener que
   # inventar un commit.
   workflow_dispatch:
