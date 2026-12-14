@@ -4543,6 +4543,9 @@ const DOCS = {
     selDocs: new Set(), selEnvios: new Set(), selCarpeta: new Set(),
     /* Las carpetas para la mandante: el personal, el filtro y lo marcado. */
     mand: { personas: null, instalacion: "", busca: "", sel: new Set() },
+    /* La firma de la prevencionista: si la pone en este envío, y si está
+       dibujando una nueva para guardar en su cuenta. */
+    firmoYo: false, dibujandoFirma: false,
   },
 };
 
@@ -5355,10 +5358,13 @@ async function pintarPrevencion() {
             placeholder="Por ejemplo: charla del 2 de noviembre en Puelche"></label>
       </div>
 
+      ${seccionFirmaRelator(P, conEmpresaEnvio)}
+
       ${P.resultado ? avisoResultado(P.resultado) : ""}
 
       <div class="pie-form">
-        <button class="bt" type="button" id="p-enviar">Mandar a firmar</button>
+        <button class="bt" type="button" id="p-enviar">${
+          P.firmoYo && !conEmpresaEnvio ? "Firmar y enviar" : "Mandar a firmar"}</button>
         <span class="mensaje" id="m-prev"></span>
       </div>
     </section>
@@ -5440,6 +5446,7 @@ async function pintarPrevencion() {
   };
   $("#p-enviar").onclick = () => enviarPrevencion()
     .catch(e => decir($("#m-prev"), e.message, "error"));
+  conectarFirmaRelator(P);
   for (const b of document.querySelectorAll("[data-envio]")) {
     b.onclick = () => verEnvioPrevencion(b.dataset.envio)
       .catch(e => decir($("#m-prev"), e.message, "error"));
@@ -5677,6 +5684,7 @@ async function guardarEnBiblioteca() {
 const TIPOS_PUNTO = [
   { codigo: "firma",  nombre: "Firma" },
   { codigo: "firma_empresa", nombre: "Firma empresa" },
+  { codigo: "firma_prevencion", nombre: "Firma prevencionista" },
   { codigo: "nombre", nombre: "Nombre" },
   { codigo: "rut",    nombre: "RUT" },
   { codigo: "fecha",  nombre: "Fecha" },
@@ -5686,6 +5694,8 @@ const TIPO_PUNTO_AYUDA = {
   firma:  "El trazo que dibujó la persona con el dedo.",
   firma_empresa: "La firma de la empresa (representante legal), en la casilla del "
     + "empleador de un contrato o anexo.",
+  firma_prevencion: "La firma de la prevencionista, si firma el envío antes de mandarlo. "
+    + "Va donde el papel dice «Firma relator» o «Firma prevencionista».",
   nombre: "El nombre completo con que se firmó, no el de la ficha de hoy.",
   rut:    "El RUT con que se firmó, con puntos y guion.",
   fecha:  "El día en que se firmó, del reloj del servidor, como 09/11/2026.",
@@ -6145,6 +6155,101 @@ async function elegirPdfPrevencion(archivo) {
   await pintarPrevencion();
 }
 
+/**
+ * La firma de la prevencionista en el formulario de envío.
+ *
+ * Solo aparece para las cuentas que el servidor dice que pueden firmar así
+ * (FIRMA_PREVENCION_USUARIOS). Tres estados: todavía no tiene firma guardada
+ * (se dibuja), la tiene (casilla para ponerla en este envío), o la está
+ * cambiando. Ponerla en un envío siempre pide confirmar «Firmar y enviar».
+ */
+function seccionFirmaRelator(P, conEmpresa) {
+  const fp = P.datos && P.datos.firma_prevencion;
+  if (!fp || !fp.puede) return "";
+  if (!fp.lista) {
+    return `<div class="firma-caja">${aviso("ojo", "Firma de prevencionista: ", fp.aviso || "")}</div>`;
+  }
+  const f = fp.firma;
+  if (!f || P.dibujandoFirma) {
+    const nombre = (f && f.nombre) || nombreLindo((estado.usuario && estado.usuario.nombre) || "");
+    return `<div class="firma-caja" id="p-mifirma">
+      <h3 style="font-size:.95rem;margin:0 0 4px">${f ? "Cambiar mi firma" : "Mi firma de prevencionista"}</h3>
+      <p class="sub" style="margin:0 0 8px">Se dibuja una vez y queda guardada en su cuenta.
+        No se pone sola: en cada envío usted elige si firma y lo confirma.</p>
+      <canvas class="firma-lienzo" id="p-lienzo"></canvas>
+      <div class="rejilla" style="padding:8px 0 0">
+        <label class="campo"><span>Nombre bajo la firma</span>
+          <input id="p-fnombre" value="${esc(nombre)}"></label>
+        <label class="campo"><span>RUT (opcional)</span>
+          <input id="p-frut" value="${esc((f && f.rut) || "")}" placeholder="12.345.678-9"></label>
+      </div>
+      <div class="firma-pie">
+        <button class="bt" type="button" id="p-fguardar">Guardar mi firma</button>
+        <button class="bt bt--fino" type="button" id="p-flimpiar">Borrar y dibujar de nuevo</button>
+        ${f ? '<button class="bt bt--fino" type="button" id="p-fcancelar">Cancelar</button>' : ""}
+        <span class="mensaje" id="m-ffirma"></span>
+      </div>
+    </div>`;
+  }
+  return `<div class="firma-caja firma-relator">
+    <label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer">
+      <input type="checkbox" id="p-firmo"${P.firmoYo && !conEmpresa ? " checked" : ""}${
+        conEmpresa ? " disabled" : ""} style="${ESTILO_CASILLA};margin-top:3px">
+      <span><b style="font-weight:600">Firmar como prevencionista antes de enviar</b><br>
+        <span class="sub" style="margin:0">${conEmpresa
+          ? "Contratos y anexos los firma la empresa, no la prevencionista."
+          : "Su firma queda en cada documento del envío y después firma el trabajador."}</span></span>
+    </label>
+    <div class="firma-guardada">
+      <img src="${esc(f.imagen)}" alt="Su firma guardada">
+      <div><b>${esc(f.nombre)}</b>${f.rut ? ` · ${esc(f.rut)}` : ""}<br>
+        <span class="sub" style="margin:0">${esc(f.cargo || "Prevencionista de riesgos")}
+          · guardada ${esc(cuando(f.actualizada_en))}</span></div>
+      <button class="bt bt--fino bt--chico" type="button" id="p-fcambiar">Cambiar mi firma</button>
+    </div>
+  </div>`;
+}
+
+/** «karen mura olivares» → «Karen Mura Olivares». */
+const nombreLindo = t => String(t).trim().toLowerCase()
+  .replace(/(^|\s)(\p{L})/gu, (_, a, b) => a + b.toUpperCase());
+
+function conectarFirmaRelator(P) {
+  if ($("#p-firmo")) {
+    $("#p-firmo").onchange = e => {
+      P.firmoYo = e.target.checked;
+      $("#p-enviar").textContent = P.firmoYo ? "Firmar y enviar" : "Mandar a firmar";
+    };
+  }
+  if ($("#p-fcambiar")) {
+    $("#p-fcambiar").onclick = () => { P.dibujandoFirma = true; pintarPrevencion(); };
+  }
+  if (!$("#p-lienzo")) return;
+  const lienzo = Firma.conectar($("#p-lienzo"));
+  $("#p-flimpiar").onclick = () => lienzo.limpiar();
+  if ($("#p-fcancelar")) {
+    $("#p-fcancelar").onclick = () => { P.dibujandoFirma = false; pintarPrevencion(); };
+  }
+  $("#p-fguardar").onclick = async () => {
+    try {
+      if (lienzo.vacio()) throw new Error("Falta dibujar la firma en el recuadro.");
+      const nombre = $("#p-fnombre").value.trim();
+      if (!nombre) throw new Error("Escriba su nombre como va bajo la firma.");
+      $("#p-fguardar").disabled = true;
+      const r = await pedir("/documentos/prevencion/mi-firma", {
+        method: "PUT",
+        body: JSON.stringify({ imagen: lienzo.png(), nombre, rut: $("#p-frut").value.trim() }),
+      });
+      P.datos.firma_prevencion.firma = r.firma;
+      P.dibujandoFirma = false;
+      await pintarPrevencion();
+    } catch (e) {
+      if ($("#p-fguardar")) $("#p-fguardar").disabled = false;
+      decir($("#m-ffirma"), e.message, "error");
+    }
+  };
+}
+
 async function enviarPrevencion() {
   const P = DOCS.prev;
   const guardado = P.fuente && P.fuente !== "nuevo" ? P.fuente : null;
@@ -6152,6 +6257,21 @@ async function enviarPrevencion() {
   if (!guardado && !P.tipo) throw new Error("Elija qué documento de prevención es.");
   if (!guardado && !P.archivo) throw new Error("Falta el archivo en PDF.");
   if (!P.marcados.size) throw new Error("Marque a quiénes se lo manda.");
+
+  // Su firma va solo si ella la marcó **y** lo confirma acá, con el número de
+  // documentos a la vista. La casilla sola no firma nada.
+  const fp = P.datos && P.datos.firma_prevencion;
+  const firma = Boolean(P.firmoYo && fp && fp.puede && fp.firma && $("#p-firmo")
+    && !$("#p-firmo").disabled);
+  if (firma) {
+    const n = P.marcados.size;
+    if (!confirm(`¿Firmar y enviar?\n\nVa a firmar como prevencionista, con su firma `
+      + `guardada, ${n === 1 ? "el documento" : `los ${n} documentos`} de este envío. `
+      + `Después ${n === 1 ? "lo firma el trabajador" : "los firma cada trabajador"} `
+      + `desde su teléfono.\n\nQueda registrado con su cuenta, la hora y el documento.`)) {
+      return;
+    }
+  }
 
   const bt = $("#p-enviar");
   bt.disabled = true;
@@ -6168,6 +6288,8 @@ async function enviarPrevencion() {
       trabajadores: [...P.marcados],
       paginas: guardado ? null : P.paginas,
       nota: P.nota,
+      firma_prevencionista: firma,
+      confirmo_firma: firma,
     }));
     // Sin `content-type` a mano: lo pone el navegador con el límite entre
     // partes que él mismo inventa, y escribirlo lo rompe.
@@ -6182,6 +6304,7 @@ async function enviarPrevencion() {
     // otra instalación al rato.
     if (!guardado) P.fuente = "";
     P.marcados.clear();
+    P.firmoYo = false;           // la próxima vez se vuelve a decidir
     P.datos = null;              // para que la lista de envíos traiga el nuevo
     P.envio = cuerpo.envio_id;
     decir($("#m-prev"), "");
@@ -6994,6 +7117,7 @@ const repintarDocs = () =>
   (estado.vista === "prevencion" ? pintarPrevencion() : pintarDocumentos());
 
 const rolRotulo = r => ({ trabajador: "El trabajador", empleador: "Por la empresa",
+                          prevencionista: "Prevencionista de riesgos",
                           arrendador: "El arrendador" }[r] || r);
 
 /**
@@ -7159,9 +7283,11 @@ async function sellarEnLosPuntos(d, bytesOriginal, puntos, op) {
     // empresa; las demás, la del trabajador. Si esa parte aún no firmó, la
     // casilla queda en blanco en vez de llevar la firma del otro.
     const firma = tipo === "firma_empresa"
-      ? firmas.find(f => f.rol !== "trabajador")
-      : (firmaTrab || firmas[0]);
-    const esFirma = tipo === "firma" || tipo === "firma_empresa";
+      ? firmas.find(f => f.rol === "empleador")
+      : tipo === "firma_prevencion"
+        ? firmas.find(f => f.rol === "prevencionista")
+        : (firmaTrab || firmas.find(f => f.rol === "trabajador"));
+    const esFirma = tipo === "firma" || tipo === "firma_empresa" || tipo === "firma_prevencion";
     const { width, height } = hoja.getSize();
     const ancho = Math.max(0.05, Math.min(0.6, Number(m.ancho) || 0.22)) * width;
     // Los mismos números que el marcador dibuja en pantalla (VisorPdf.proporcionDe):
@@ -7210,7 +7336,7 @@ async function sellarEnLosPuntos(d, bytesOriginal, puntos, op) {
     if (firma && !nombreAparte) {
       hoja.drawText(winansi(firma.nombre || ""),
         { x, y: Math.max(2, y - 8), size: 6.5, font: negrita, color: tinta });
-      hoja.drawText(winansi(`${firma.rut || ""} · ${cuando(firma.firmado_en)}`),
+      hoja.drawText(winansi(`${firma.rut ? firma.rut + " · " : ""}${cuando(firma.firmado_en)}`),
         { x, y: Math.max(2, y - 15), size: 6, font: normal, color: gris });
     }
   }
@@ -7618,7 +7744,7 @@ async function pdfPrevencionSellado(d, op = {}) {
   const firmas = [];
   // El trabajador primero, a la izquierda, y la empresa a su lado, firme quien
   // firme antes.
-  const orden = r => (r === "trabajador" ? 0 : 1);
+  const orden = r => (r === "trabajador" ? 0 : r === "prevencionista" ? 1 : 2);
   for (const f of [...(d.firmas || [])].sort((a, b) => orden(a.rol) - orden(b.rol))) {
     let img = null;
     try { img = f.imagen ? await pdf.embedPng(f.imagen) : null; } catch (_) { img = null; }
@@ -7659,7 +7785,7 @@ async function pdfPrevencionSellado(d, op = {}) {
       }
       pagina.drawText(winansi(f.nombre || ""),
         { x, y: FRANJA - 15, size: 6.5, font: negrita, color: tinta });
-      pagina.drawText(winansi(`${f.rut || ""} · ${cuando(f.firmado_en)}`),
+      pagina.drawText(winansi(`${f.rut ? f.rut + " · " : ""}${cuando(f.firmado_en)}`),
         { x, y: FRANJA - 23, size: 6, font: normal, color: gris });
       x += 150;
     }
@@ -7734,7 +7860,7 @@ async function hojaDeRegistro(pdf, d, firmas, totalHojas, fuentes, opciones) {
       reg.drawLine({ start: { x: M, y }, end: { x: M + 180, y }, thickness: 0.6, color: gris });
       y -= 13;
       linea(f.nombre || "", { tam: 10, fuente: negrita, color: tinta, salto: 12 });
-      linea(`${f.rut || ""} · ${rolRotulo(f.rol)}`, { tam: 8.5, color: gris, salto: 11 });
+      linea(`${f.rut ? f.rut + " · " : ""}${rolRotulo(f.rol)}`, { tam: 8.5, color: gris, salto: 11 });
       linea(`Firmado el ${cuando(f.firmado_en)} (hora del servidor)`,
         { tam: 8.5, color: gris, salto: 11 });
       linea(f.origen === "asistencia"

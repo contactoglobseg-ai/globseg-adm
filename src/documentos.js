@@ -942,7 +942,7 @@ export async function porFirmarDe(env, trabajadorId) {
  * declara el que sube se puede escribir a mano, los primeros bytes no. Importa
  * porque esta imagen después se muestra dentro del documento firmado.
  */
-function revisarImagen(valor) {
+export function revisarImagen(valor) {
   const texto = typeof valor === 'string' ? valor.trim() : '';
   const m = texto.match(/^data:image\/png;base64,([A-Za-z0-9+/=]+)$/);
   if (!m) return { error: 'La firma no llegó como imagen PNG' };

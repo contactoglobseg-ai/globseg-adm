@@ -1852,7 +1852,18 @@ async function api(request, env, url, usuario) {
           guardados: biblioteca,
           guardados_listos: hayGuardados,
           aviso_guardados: hayGuardados ? null : prev.avisoGuardados(),
+          // La opción de firmar como prevencionista: solo la ve quien está en
+          // FIRMA_PREVENCION_USUARIOS. Al resto no le llega ni la casilla.
+          firma_prevencion: await prev.estadoFirmaRelator(env, usuario.usuario),
         });
+      }
+
+      // Su firma guardada: se dibuja una vez y se reemplaza cuando quiera.
+      // Ponerla en un documento es otra cosa, y pasa solo al confirmar un envío.
+      if (sub === '/prevencion/mi-firma' && metodo === 'PUT') {
+        const r = await prev.guardarMiFirma(env, usuario.usuario, cuerpo);
+        if (r.error) return error(r.error, r.status);
+        return json(r);
       }
 
       // ------------------------------------------ la biblioteca
@@ -1990,8 +2001,14 @@ async function api(request, env, url, usuario) {
         }
         const bytes = archivo && typeof archivo.arrayBuffer === 'function'
           ? new Uint8Array(await archivo.arrayBuffer()) : null;
+        // Desde dónde y con qué se mandó: es parte de la firma de la
+        // prevencionista, si la pone. Igual que en cualquier otra firma.
+        let huella = null;
+        try { huella = await huellaDe(ipDe(request), env); } catch { /* no bota el envío */ }
         const r = await prev.enviar(env, usuario.usuario,
-          { bytes, nombre: (archivo && archivo.name) || datos.archivo }, datos);
+          { bytes, nombre: (archivo && archivo.name) || datos.archivo }, datos,
+          { ip_huella: huella,
+            agente: (request.headers.get('user-agent') || '').slice(0, 300) || null });
         if (r.error) return json({ error: r.error, omitidos: r.omitidos }, r.status);
         return json(r, 201);
       }

@@ -34,7 +34,7 @@
  */
 
 import { buscar, primero, insertar, actualizar, anotar } from './datos.js';
-import { siguientesNumeros } from './documentos.js';
+import { siguientesNumeros, revisarImagen } from './documentos.js';
 import * as arch from './archivos.js';
 
 export const MIGRACION = '20261102190000_prevencion.sql';
@@ -65,6 +65,88 @@ export const PLANTILLA_EMPRESA = 'archivo_con_empresa';
 export const MIGRACION_EMPRESA = '20261130150000_contrato_archivo_empresa.sql';
 const TIPOS_CON_EMPRESA = ['contrato', 'anexo'];
 export const llevaEmpresa = (codigo) => TIPOS_CON_EMPRESA.includes(codigo);
+
+/**
+ * La firma de la prevencionista, puesta antes de que el documento le llegue
+ * al guardia.
+ *
+ * La pidió Karen Mura el 14-12-2026. En una difusión o una entrega de EPP ella
+ * es quien entrega y explica, y el papel tiene que llevar su firma además de
+ * la del trabajador. Es el mismo camino que ya usan contrato y anexo para la
+ * firma de la empresa: otra plantilla, con dos firmantes, y «firmado» llega
+ * solo cuando están las dos.
+ *
+ * Tres reglas, que son las que hacen que esto sea una firma y no un sello:
+ *
+ *  - **Solo las cuentas de FIRMA_PREVENCION_USUARIOS** (wrangler.jsonc). Otra
+ *    cuenta con permiso de Documentos puede mandar a firmar, pero no firmar
+ *    como ella.
+ *  - **Nunca sola.** El trazo se guarda en su cuenta para no dibujarlo doce
+ *    veces, pero en cada envío ella marca que firma y confirma «Firmar y
+ *    enviar». Sin esa confirmación el envío sale sin su firma, como antes.
+ *  - **Queda la huella del acto**: qué cuenta, a qué hora según el servidor,
+ *    desde dónde y el hash del PDF, en la misma tabla que las demás firmas.
+ */
+export const PLANTILLA_RELATOR = 'prevencion_archivo_relator';
+export const MIGRACION_RELATOR = '20261214140000_firma_prevencionista.sql';
+export const ROL_RELATOR = 'prevencionista';
+
+export const puedeFirmarComoPrevencionista = (env, usuario) =>
+  String(env.FIRMA_PREVENCION_USUARIOS || '').split(',')
+    .map((u) => u.trim().toLowerCase()).filter(Boolean)
+    .includes(String(usuario || '').toLowerCase());
+
+const avisoRelator = () => `Falta aplicar la migración ${MIGRACION_RELATOR} en Supabase `
+  + 'para firmar como prevencionista. Mandar a firmar sin su firma sigue andando.';
+
+/** La firma guardada de una cuenta, o null. Sin la migración, también null:
+ *  la pantalla dice qué falta en vez de caerse. */
+export async function miFirma(env, usuario) {
+  try {
+    return await primero(env, 'firmas_guardadas?select=usuario,imagen,nombre,rut,cargo,'
+      + `actualizada_en&usuario=eq.${encodeURIComponent(String(usuario))}`);
+  } catch {
+    return undefined;            // la tabla no existe
+  }
+}
+
+/** Lo que la pantalla necesita saber para mostrar la opción. */
+export async function estadoFirmaRelator(env, usuario) {
+  if (!puedeFirmarComoPrevencionista(env, usuario)) return { puede: false };
+  const firma = await miFirma(env, usuario);
+  if (firma === undefined) return { puede: true, lista: false, aviso: avisoRelator() };
+  return { puede: true, lista: true, firma: firma || null };
+}
+
+/**
+ * Guarda o reemplaza la firma de la cuenta. Reemplazarla no toca lo ya
+ * firmado: cada firma puesta tiene su propia copia del trazo.
+ */
+export async function guardarMiFirma(env, usuario, cuerpo) {
+  if (!puedeFirmarComoPrevencionista(env, usuario)) {
+    return { error: 'Esta cuenta no firma como prevencionista', status: 403 };
+  }
+  const img = revisarImagen(cuerpo?.imagen);
+  if (img.error) return { error: img.error, status: 400 };
+  const nombre = limpio(cuerpo?.nombre, 160);
+  if (!nombre) return { error: 'Escriba su nombre como va bajo la firma', status: 400 };
+  const fila = {
+    imagen: img.imagen, nombre,
+    rut: limpio(cuerpo?.rut, 20),
+    cargo: limpio(cuerpo?.cargo, 80) || 'Prevencionista de riesgos',
+    actualizada_en: new Date().toISOString(),
+  };
+  const ya = await miFirma(env, usuario);
+  if (ya === undefined) return { error: avisoRelator(), status: 503 };
+  if (ya) {
+    await actualizar(env, `firmas_guardadas?usuario=eq.${encodeURIComponent(usuario)}`, fila);
+  } else {
+    await insertar(env, 'firmas_guardadas', { usuario, ...fila });
+  }
+  await anotar(env, usuario, 'firma_guardada', null,
+    ya ? 'reemplazó su firma de prevencionista' : 'guardó su firma de prevencionista', nombre);
+  return { ok: true, firma: { usuario, ...fila } };
+}
 
 export async function tablasListas(env) {
   try {
@@ -113,7 +195,7 @@ const limpio = (v, max = 200) => {
  *
  * `archivo` es `{ bytes, nombre }`. Todo lo demás llega en `datos`.
  */
-export async function enviar(env, quien, { bytes, nombre }, datos) {
+export async function enviar(env, quien, { bytes, nombre }, datos, contexto = {}) {
   // ------------------------------------------------------------- el papel
   //
   // Dos caminos: un PDF que se sube ahora, o uno de la biblioteca. El segundo
@@ -224,6 +306,35 @@ export async function enviar(env, quien, { bytes, nombre }, datos) {
     }
   }
 
+  // ------------------------------------------- la firma de la prevencionista
+  //
+  // Se revisa **antes** de subir nada: si falta algo, el envío no sale a
+  // medias con unos documentos firmados por ella y otros no.
+  const conRelator = datos?.firma_prevencionista === true;
+  let firmaRelator = null;
+  if (conRelator) {
+    if (!puedeFirmarComoPrevencionista(env, quien)) {
+      return { error: 'Esta cuenta no firma como prevencionista', status: 403 };
+    }
+    if (conEmpresa) {
+      return { error: 'Contratos y anexos los firma la empresa, no la prevencionista. '
+                      + 'Desmarque «Firmar como prevencionista».', status: 400 };
+    }
+    // La confirmación del momento, aparte de la casilla: es lo que dice que
+    // ella firmó este envío y no que la firma se puso sola.
+    if (datos?.confirmo_firma !== true) {
+      return { error: 'Falta confirmar «Firmar y enviar»', status: 400 };
+    }
+    firmaRelator = await miFirma(env, quien);
+    if (firmaRelator === undefined) return { error: avisoRelator(), status: 503 };
+    if (!firmaRelator) {
+      return { error: 'Primero guarde su firma: se dibuja una vez y se usa en cada envío '
+                      + 'que usted confirme.', status: 409 };
+    }
+    const p = await primero(env, `plantillas_documento?select=codigo&codigo=eq.${PLANTILLA_RELATOR}`);
+    if (!p) return { error: avisoRelator(), status: 503 };
+  }
+
   if (!guardado) await arch.subir(env, ruta, bytes, reconocido.tipo);
 
   // El nombre de quien manda. Una consulta por envío, no por documento. Si no
@@ -239,7 +350,7 @@ export async function enviar(env, quien, { bytes, nombre }, datos) {
   const numeros = await siguientesNumeros(env, activos.length);
   const filas = activos.map((t, i) => ({
     numero: numeros[i],
-    plantilla: conEmpresa ? PLANTILLA_EMPRESA : PLANTILLA,
+    plantilla: conEmpresa ? PLANTILLA_EMPRESA : conRelator ? PLANTILLA_RELATOR : PLANTILLA,
     titulo: `${tipo.nombre} — ${t.nombre}`,
     trabajador_id: t.id,
     tipo_documento: tipo.codigo,
@@ -299,9 +410,40 @@ export async function enviar(env, quien, { bytes, nombre }, datos) {
     throw e;
   }
 
+  // Su firma en cada documento del envío, con el hash del PDF que cada uno
+  // apunta. Una fila por documento, igual que la del trabajador: la copia
+  // sellada de cada persona tiene que poder armarse sola.
+  if (firmaRelator) {
+    const ahora = new Date().toISOString();
+    try {
+      await insertar(env, 'firmas_documento', creados.map((d) => ({
+        documento_id: d.id,
+        rol: ROL_RELATOR,
+        nombre: firmaRelator.nombre,
+        rut: firmaRelator.rut || null,
+        imagen: firmaRelator.imagen,
+        cuerpo_hash: hash,
+        firmado_en: ahora,
+        origen: 'panel',
+        quien,
+        ip_huella: contexto.ip_huella || null,
+        agente: contexto.agente || null,
+      })));
+    } catch (e) {
+      // Sin su firma los documentos quedarían esperando una que nadie más
+      // puede poner. Se anulan con el motivo dicho, y el error sube.
+      await actualizar(env, `documentos_generados?envio_id=eq.${envio}`, {
+        estado: 'anulado', anulado_por: quien, anulado_en: new Date().toISOString(),
+        anulado_motivo: 'No se pudo registrar la firma de la prevencionista',
+      }).catch(() => {});
+      throw e;
+    }
+  }
+
   await anotar(env, quien, 'envio_prevencion', null, 'mandó a firmar un documento de prevención',
     `${tipo.nombre} · ${activos.length} ${activos.length === 1 ? 'persona' : 'personas'}`
     + ` · ${nombreArchivo}`
+    + (firmaRelator ? ` · firmado por ${firmaRelator.nombre} como prevencionista` : '')
     + (omitidos.length ? ` · quedaron fuera: ${omitidos.map((o) => o.nombre || o.id).join(', ')}` : ''));
 
   return {
@@ -309,6 +451,7 @@ export async function enviar(env, quien, { bytes, nombre }, datos) {
     tipo: tipo.codigo,
     tipo_nombre: tipo.nombre,
     enviados: creados.length,
+    firmado_prevencionista: Boolean(firmaRelator),
     documentos: creados.map((d) => ({ id: d.id, numero: d.numero, titulo: d.titulo })),
     omitidos,
   };
@@ -577,7 +720,10 @@ export const guardados = (env, { incluirBajas } = {}) =>
 // «firma_empresa» (04-12-2026): la casilla del empleador en un contrato o un
 // anexo que se sube en PDF. Sin ella la firma de José Garrido salía solo en la
 // franja de abajo, y el contrato quedaba con la raya «FIRMA EMPLEADOR» vacía.
-export const TIPOS_PUNTO = ['firma', 'firma_empresa', 'nombre', 'rut', 'fecha', 'instructor'];
+// «firma_prevencion» (14-12-2026): la casilla de la prevencionista, en los
+// documentos que ella firma antes de mandarlos.
+export const TIPOS_PUNTO = ['firma', 'firma_empresa', 'firma_prevencion', 'nombre', 'rut',
+  'fecha', 'instructor'];
 
 export function revisarFirmas(valor, paginas) {
   if (valor === undefined || valor === null) return { firmas: null };

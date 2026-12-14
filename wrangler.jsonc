@@ -17,6 +17,9 @@
     // empresa»: José (representante legal) y Joaquín, que firma por él en un
     // caso extremo. Separados por coma. Ver docs.porFirmarEmpresa.
     "FIRMA_EMPRESA_USUARIOS": "jgarridoh,jgarridob",
+    // Quiénes pueden firmar como prevencionista en Personas → Prevención,
+    // antes de mandar el documento al guardia (src/prevencion.js). Karen Mura.
+    "FIRMA_PREVENCION_USUARIOS": "kmurao",
     // Quiénes aprueban las órdenes de compra emitidas (src/compras.js).
     "OC_APRUEBAN": "jgarridoh,jgarridob",
     // Contabilidad (src/contabilidad.js): la empresa GLOBSEG SPA en el Sistema
