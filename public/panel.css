@@ -916,3 +916,9 @@ details.anuladas table{margin-top:8px}
 .vac-nw{white-space:nowrap}
 /* Cinco o seis columnas cortas: no necesitan los 1080px de las tablas de datos. */
 .desliza table.vac-tabla{min-width:680px}
+
+/* Envío de Prevención que salió sin la firma de la prevencionista. */
+.firma-posterior{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 16px 12px;
+  padding:10px 14px;border:1px solid var(--borde);border-radius:var(--r-s);background:var(--acento-suave);font-size:.88rem}
+.firma-posterior .bt{margin-left:auto}
+.firma-prev-fila{display:block;margin:3px 0 0;font-size:.74rem}

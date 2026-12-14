@@ -6477,6 +6477,7 @@ async function pintarEnvio() {
         "Lo ven al entrar a asistencia.seggarridos.com con su propia cuenta, la misma "
         + "con la que marcan turno.") : aviso("bien", "Firmado por todos. ",
         "Cada uno se puede guardar en su ficha desde «Abrir».")}
+      ${botonFirmaPosterior(documentos)}
       ${barraSeleccion("d", DOCS.prev.selDocs.size, "Descargar seleccionados (ZIP)",
         `<button class="bt bt--fino" type="button" id="sel-d-fichas" disabled>
           Guardar seleccionados en sus fichas</button>`, "Seleccionar todos los firmados")}
@@ -6489,7 +6490,9 @@ async function pintarEnvio() {
           <td>${esc(d.trabajador || "—")}</td>
           <td class="nowrap">${esc(rutLindoSeguro(d.trabajador_rut))}</td>
           <td class="nowrap">${esc(d.numero)}</td>
-          <td>${selloDoc(d)}</td>
+          <td>${selloDoc(d)}${d.firma_prevencionista
+            ? `<span class="sub firma-prev-fila">Firmó la prevencionista el ${esc(cuando(d.firma_prevencionista.firmado_en))}</span>`
+            : ""}</td>
           <td>${d.documento_id ? "Guardado" : "—"}</td>
           <td class="celda-acciones">
             <button class="bt bt--fino" type="button" data-abrir="${d.id}">Abrir</button></td>
@@ -6506,6 +6509,10 @@ async function pintarEnvio() {
       .catch(e => decir($("#m-envio"), e.message, "error"));
   }
   $("#p-cerrar-envio").onclick = () => { DOCS.prev.envio = null; caja.innerHTML = ""; };
+  if ($("#p-firmar-posterior")) {
+    $("#p-firmar-posterior").onclick = () => firmarPosterior(documentos)
+      .catch(e => { $("#p-firmar-posterior").disabled = false; decir($("#m-envio"), e.message, "error"); });
+  }
   const sinFicha = () => documentos.some(d => DOCS.prev.selDocs.has(d.id) && !d.documento_id);
   const botonFichas = () => { $("#sel-d-fichas").disabled = !sinFicha(); };
   conectarSeleccion("d", DOCS.prev.selDocs, () => descargarFirmados()
@@ -6513,6 +6520,39 @@ async function pintarEnvio() {
   botonFichas();
   $("#sel-d-fichas").onclick = () => guardarSeleccionadosEnFichas()
     .catch(e => decir($("#m-sel-d"), e.message, "error"));
+}
+
+/* La prevencionista firma un envío que ya salió sin su firma (14-12-2026).
+   Solo lo ve su cuenta, y solo si al envío le faltan firmas suyas. */
+const firmablesPrev = docs => docs.filter(d => d.estado !== "anulado" && !d.firma_prevencionista
+  && d.plantilla !== "archivo_con_empresa");
+
+function botonFirmaPosterior(documentos) {
+  const fp = DOCS.prev.datos && DOCS.prev.datos.firma_prevencion;
+  if (!fp || !fp.puede) return "";
+  const n = firmablesPrev(documentos).length;
+  if (!n) return "";
+  if (!fp.firma) {
+    return aviso("ojo", "Falta su firma en este envío. ",
+      "Para firmarlo, primero guarde su firma en «Mandar a firmar», más arriba.");
+  }
+  return `<div class="firma-posterior">
+    <span>Este envío salió sin su firma: le ${n === 1 ? "falta en 1 documento" : `faltan en ${n} documentos`}.</span>
+    <button class="bt bt--chico" type="button" id="p-firmar-posterior">Firmar como prevencionista (${n})</button>
+  </div>`;
+}
+
+async function firmarPosterior(documentos) {
+  const n = firmablesPrev(documentos).length;
+  const hoy = new Date().toLocaleDateString("es-CL");
+  if (!confirm(`¿Firmar como prevencionista ${n === 1 ? "1 documento" : `${n} documentos`} de este envío?\n\n`
+    + `Su firma guardada queda con la fecha de hoy (${hoy}); la del trabajador mantiene la suya. `
+    + `Las copias que ya se descargaron no la traen: hay que bajarlas de nuevo.`)) return;
+  $("#p-firmar-posterior").disabled = true;
+  const r = await pedir(`/documentos/prevencion/${DOCS.prev.envio}/firmar-prevencionista`,
+    { method: "POST", body: JSON.stringify({ confirmo_firma: true }) });
+  await pintarEnvio();
+  decir($("#m-envio"), `Listo: firmó ${r.firmados === 1 ? "1 documento" : `${r.firmados} documentos`}.`, "ok");
 }
 
 const selloDoc = d => d.estado === "firmado"

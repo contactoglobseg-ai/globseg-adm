@@ -463,10 +463,69 @@ export const listarEnvios = (env) =>
 
 /** Quiénes firmaron y quiénes no, de un envío. Es la pregunta que de verdad se
  *  le hace a esto antes de una fiscalización. */
-export const verEnvio = (env, envioId) =>
-  buscar(env, 'v_documentos_generados?select=*'
+export async function verEnvio(env, envioId) {
+  const docs = await buscar(env, 'v_documentos_generados?select=*'
     + `&envio_id=eq.${encodeURIComponent(String(envioId).slice(0, 40))}`
     + '&order=trabajador.asc');
+  // Quién de ellos ya lleva la firma de la prevencionista: la pantalla lo
+  // muestra por fila y cuenta los que le faltan.
+  if (!docs.length) return docs;
+  const firmas = await buscar(env, `firmas_documento?select=documento_id,nombre,firmado_en`
+    + `&rol=eq.${ROL_RELATOR}&documento_id=in.(${docs.map((d) => d.id).join(',')})`);
+  const de = new Map(firmas.map((f) => [f.documento_id, f]));
+  return docs.map((d) => ({ ...d, firma_prevencionista: de.get(d.id) || null }));
+}
+
+/**
+ * La prevencionista firma documentos de un envío que ya salió sin su firma:
+ * los que los guardias ya firmaron y los que todavía no.
+ *
+ * Lo pidió la gerencia el 14-12-2026, el mismo día que «Firmar y enviar»,
+ * para los envíos anteriores. Las mismas reglas: solo su cuenta, su firma
+ * guardada, y confirmado en el momento.
+ *
+ * Su firma queda con la fecha de hoy, no con la del guardia: la hoja de
+ * registro muestra las dos fechas tal como pasaron. Contratos y anexos
+ * quedan fuera, porque esos los firma la empresa.
+ */
+export async function firmarEnvioComoPrevencionista(env, quien, envioId, cuerpo, contexto = {}) {
+  if (!puedeFirmarComoPrevencionista(env, quien)) {
+    return { error: 'Esta cuenta no firma como prevencionista', status: 403 };
+  }
+  if (cuerpo?.confirmo_firma !== true) return { error: 'Falta confirmar la firma', status: 400 };
+  const firma = await miFirma(env, quien);
+  if (firma === undefined) return { error: avisoRelator(), status: 503 };
+  if (!firma) {
+    return { error: 'Primero guarde su firma en «Mandar a firmar»: se dibuja una vez.', status: 409 };
+  }
+  const envio = String(envioId).slice(0, 40);
+  const docs = (await buscar(env, 'documentos_generados?select=id,estado,plantilla,cuerpo_hash'
+    + `&envio_id=eq.${encodeURIComponent(envio)}`))
+    .filter((d) => d.estado !== 'anulado' && d.plantilla !== PLANTILLA_EMPRESA);
+  if (!docs.length) return { error: 'En ese envío no hay documentos que firmar', status: 404 };
+  const ya = new Set((await buscar(env, `firmas_documento?select=documento_id&rol=eq.${ROL_RELATOR}`
+    + `&documento_id=in.(${docs.map((d) => d.id).join(',')})`)).map((f) => f.documento_id));
+  const faltan = docs.filter((d) => !ya.has(d.id));
+  if (!faltan.length) return { error: 'Ya firmó todos los documentos de este envío', status: 409 };
+
+  const ahora = new Date().toISOString();
+  await insertar(env, 'firmas_documento', faltan.map((d) => ({
+    documento_id: d.id,
+    rol: ROL_RELATOR,
+    nombre: firma.nombre,
+    rut: firma.rut || null,
+    imagen: firma.imagen,
+    cuerpo_hash: d.cuerpo_hash,
+    firmado_en: ahora,
+    origen: 'panel',
+    quien,
+    ip_huella: contexto.ip_huella || null,
+    agente: contexto.agente || null,
+  })));
+  await anotar(env, quien, 'envio_prevencion', null, 'firmó como prevencionista un envío ya mandado',
+    `${faltan.length} documento${faltan.length === 1 ? '' : 's'} · envío ${envio}`);
+  return { ok: true, firmados: faltan.length };
+}
 
 // =================================================== la carpeta de prevención
 //

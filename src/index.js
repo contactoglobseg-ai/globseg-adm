@@ -2031,6 +2031,17 @@ async function api(request, env, url, usuario) {
         return json(r, 201);
       }
 
+      // La prevencionista firma un envío que ya salió sin su firma.
+      const mFirmaPrev = sub.match(/^\/prevencion\/([a-f0-9]{8,40})\/firmar-prevencionista$/);
+      if (mFirmaPrev && metodo === 'POST') {
+        let huella = null;
+        try { huella = await huellaDe(ipDe(request), env); } catch { /* no bota la firma */ }
+        const r = await prev.firmarEnvioComoPrevencionista(env, usuario.usuario, mFirmaPrev[1], cuerpo,
+          { ip_huella: huella, agente: (request.headers.get('user-agent') || '').slice(0, 300) || null });
+        if (r.error) return error(r.error, r.status);
+        return json(r);
+      }
+
       const mEnvio = sub.match(/^\/prevencion\/([a-f0-9]{8,40})$/);
       if (mEnvio && metodo === 'GET') {
         return json({ documentos: await prev.verEnvio(env, mEnvio[1]) });
