@@ -4621,6 +4621,9 @@ async function confirmarCarga() {
  */
 const DOCS = {
   catalogos: null,
+  /* Los firmados marcados en «Documentos generados», para bajarlos en un ZIP
+     (lo pidió Joaquín el 15-12-2026, igual que en Fichas y Prevención). */
+  selGen: new Set(),
   plantilla: "",
   trabajador: "",
   bloque: "",
@@ -5018,10 +5021,15 @@ function tablaGenerados(lista) {
   const filas = lista.filter(d => d.estado === DOCS.grupo);
   const rotulo = (GRUPOS_DOC.find(g => g[0] === DOCS.grupo) || [, ""])[1].toLowerCase();
   if (!filas.length) return `<p class="sub grupos-doc__pista">No hay documentos ${rotulo}.</p>`;
-  return `<div class="desliza"><table class="generados">
-    <thead><tr><th>N°</th><th>Documento</th><th>Persona</th><th>Estado</th>
+  // Solo lo firmado se marca: lo demás no tiene copia firmada que bajar.
+  const marca = DOCS.grupo === "firmado";
+  if (marca) podarSeleccion(DOCS.selGen, filas.map(d => d.id));
+  return `${marca ? barraSeleccion("g", DOCS.selGen.size, "Descargar seleccionados (ZIP)") : ""}
+    <div class="desliza"><table class="generados">
+    <thead><tr>${marca ? "<th></th>" : ""}<th>N°</th><th>Documento</th><th>Persona</th><th>Estado</th>
       <th>Firmas</th><th>Generado</th><th></th></tr></thead><tbody>
     ${filas.map(d => `<tr>
+      ${marca ? `<td>${casillaSel("g", d.id, DOCS.selGen.has(d.id), false)}</td>` : ""}
       <td class="nowrap"><b>${esc(d.numero)}</b></td>
       <td>${esc(d.plantilla_nombre)}</td>
       <td>${esc(d.trabajador || "—")}</td>
@@ -5319,11 +5327,39 @@ async function pintarDocumentos() {
         x.onclick = () => abrirDocumento(Number(x.dataset.abrir))
           .catch(e => decir($("#m-docs"), e.message, "error"));
       }
+      conectarSelGenerados(lista);
     };
   }
+  conectarSelGenerados(lista);
 
   if (DOCS.previa) pintarPrevia();
   if (DOCS.abierto) pintarAbierto().catch(e => decir($("#m-docs"), e.message, "error"));
+}
+
+/** Las casillas de «Firmado» en Documentos generados y su ZIP. */
+function conectarSelGenerados(lista) {
+  conectarSeleccion("g", DOCS.selGen, () => descargarGenerados(lista)
+    .catch(e => decir($("#m-sel-g"), e.message, "error")), Number);
+}
+
+async function descargarGenerados(lista) {
+  const m = $("#m-sel-g");
+  const filas = lista.filter(d => DOCS.selGen.has(d.id) && d.estado === "firmado");
+  if (!filas.length) throw new Error("Marque al menos uno.");
+  const usados = new Set(), archivos = [];
+  for (const [i, f] of filas.entries()) {
+    decir(m, `Armando ${i + 1} de ${filas.length}…`);
+    const datos = await bytesFirmado(f.id);
+    // N°_Documento_Persona_RUT.pdf: acá se mezclan contratos, anexos y
+    // finiquitos, así que el tipo va en el nombre.
+    const nombre = [f.numero, f.plantilla_nombre, f.trabajador,
+      f.trabajador_rut ? rutLindoSeguro(f.trabajador_rut) : ""]
+      .map(limpioZip).filter(Boolean).join("_") + ".pdf";
+    if (datos) archivos.push({ nombre: nombreUnico(nombre, usados), datos, fecha: new Date() });
+  }
+  if (!archivos.length) throw new Error("Ninguno de los marcados está firmado.");
+  bajarBlob(zipSinComprimir(archivos), `Documentos_firmados_${new Date().toISOString().slice(0, 10)}.zip`);
+  decir(m, `Listo: ${cuantos(archivos.length, "documento", "documentos")} en el ZIP.`, "ok");
 }
 
 // ------------------------------------------------- prevención de riesgos
