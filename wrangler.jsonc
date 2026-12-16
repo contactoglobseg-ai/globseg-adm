@@ -20,6 +20,8 @@
     // Quiénes pueden firmar como prevencionista en Personas → Prevención,
     // antes de mandar el documento al guardia (src/prevencion.js). Karen Mura.
     "FIRMA_PREVENCION_USUARIOS": "kmurao",
+    // Ven esas mismas opciones desactivadas, para explicarlas («vista previa»).
+    "VISTA_PREVENCION_USUARIOS": "vislaj,sgarridob",
     // Quiénes aprueban las vacaciones que piden los guardias (src/vacaciones.js).
     "VACACIONES_APRUEBAN": "jgarridoh,jgarridob",
     // Quiénes aprueban las órdenes de compra emitidas (src/compras.js).

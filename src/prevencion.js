@@ -111,8 +111,27 @@ export async function miFirma(env, usuario) {
 }
 
 /** Lo que la pantalla necesita saber para mostrar la opción. */
+/**
+ * Vista previa (16-12-2026): las cuentas de VISTA_PREVENCION_USUARIOS ven
+ * lo mismo que la prevencionista —el recuadro de la firma, la casilla, el
+ * botón de los envíos ya mandados— pero desactivado. Sirve para explicarle
+ * cómo se usa sin entrar con su cuenta. No reciben el trazo de su firma,
+ * solo si ya la guardó, y el servidor les sigue negando firmar.
+ */
+const enVistaPrevia = (env, usuario) =>
+  String(env.VISTA_PREVENCION_USUARIOS || '').split(',')
+    .map((u) => u.trim().toLowerCase()).filter(Boolean)
+    .includes(String(usuario || '').toLowerCase());
+
 export async function estadoFirmaRelator(env, usuario) {
-  if (!puedeFirmarComoPrevencionista(env, usuario)) return { puede: false };
+  if (!puedeFirmarComoPrevencionista(env, usuario)) {
+    if (!enVistaPrevia(env, usuario)) return { puede: false };
+    const quien = String(env.FIRMA_PREVENCION_USUARIOS || '').split(',')[0].trim();
+    const suya = quien ? await miFirma(env, quien) : null;
+    if (suya === undefined) return { puede: false, vista: true, lista: false, aviso: avisoRelator() };
+    return { puede: false, vista: true, lista: true,
+             firma_guardada: Boolean(suya), guardada_en: suya ? suya.actualizada_en : null };
+  }
   const firma = await miFirma(env, usuario);
   if (firma === undefined) return { puede: true, lista: false, aviso: avisoRelator() };
   return { puede: true, lista: true, firma: firma || null };

@@ -6334,6 +6334,7 @@ async function elegirPdfPrevencion(archivo) {
  */
 function seccionFirmaRelator(P, conEmpresa) {
   const fp = P.datos && P.datos.firma_prevencion;
+  if (fp && fp.vista) return vistaPreviaRelator(fp, conEmpresa);
   if (!fp || !fp.puede) return "";
   if (!fp.lista) {
     return `<div class="firma-caja">${aviso("ojo", "Firma de prevencionista: ", fp.aviso || "")}</div>`;
@@ -6376,6 +6377,51 @@ function seccionFirmaRelator(P, conEmpresa) {
           · guardada ${esc(cuando(f.actualizada_en))}</span></div>
       <button class="bt bt--fino bt--chico" type="button" id="p-fcambiar">Cambiar mi firma</button>
     </div>
+  </div>`;
+}
+
+/**
+ * Lo mismo que ve la prevencionista, desactivado (VISTA_PREVENCION_USUARIOS).
+ * Muestra el paso en que ella está hoy: si no ha guardado su firma, el
+ * recuadro para dibujarla; si ya la guardó, la casilla de «Firmar y enviar».
+ */
+const AVISO_VISTA = `<div class="vista-prev"><b>Vista previa:</b> así lo ve la prevencionista.
+  Los botones están desactivados; solo su cuenta puede firmar.</div>`;
+
+function vistaPreviaRelator(fp, conEmpresa) {
+  if (!fp.lista) return `<div class="firma-caja">${aviso("ojo", "Firma de prevencionista: ", fp.aviso || "")}</div>`;
+  if (!fp.firma_guardada) {
+    return `<div class="firma-caja firma-vista">${AVISO_VISTA}
+      <h3 class="vista-tit">Mi firma de prevencionista</h3>
+      <p class="sub vista-sub">Se dibuja una vez y queda guardada en su cuenta.
+        No se pone sola: en cada envío usted elige si firma y lo confirma.</p>
+      <div class="firma-lienzo vista-lienzo"></div>
+      <div class="rejilla vista-campos">
+        <label class="campo"><span>Nombre bajo la firma</span><input value="Karen Mura Olivares" disabled></label>
+        <label class="campo"><span>RUT (opcional)</span><input placeholder="12.345.678-9" disabled></label>
+      </div>
+      <div class="firma-pie">
+        <button class="bt" type="button" disabled>Guardar mi firma</button>
+        <button class="bt bt--fino" type="button" disabled>Borrar y dibujar de nuevo</button>
+      </div>
+      <p class="sub vista-estado">Hoy Karen está en este paso: todavía no guarda su firma.</p>
+    </div>`;
+  }
+  return `<div class="firma-caja firma-relator firma-vista">${AVISO_VISTA}
+    <label class="vista-casilla">
+      <input type="checkbox" disabled style="${ESTILO_CASILLA}">
+      <span><b>Firmar como prevencionista antes de enviar</b><br>
+        <span class="sub">${conEmpresa
+          ? "Contratos y anexos los firma la empresa, no la prevencionista."
+          : "Su firma queda en cada documento del envío y después firma el trabajador."}</span></span>
+    </label>
+    <div class="firma-guardada">
+      <div class="vista-trazo">Aquí ve su firma guardada</div>
+      <div><b>Karen Mura Olivares</b><br>
+        <span class="sub">Prevencionista de riesgos · guardada ${esc(cuando(fp.guardada_en))}</span></div>
+      <button class="bt bt--fino bt--chico" type="button" disabled>Cambiar mi firma</button>
+    </div>
+    <p class="sub vista-estado">Al marcar la casilla, su botón cambia a «Firmar y enviar».</p>
   </div>`;
 }
 
@@ -6565,9 +6611,18 @@ const firmablesPrev = docs => docs.filter(d => d.estado !== "anulado" && !d.firm
 
 function botonFirmaPosterior(documentos) {
   const fp = DOCS.prev.datos && DOCS.prev.datos.firma_prevencion;
-  if (!fp || !fp.puede) return "";
+  if (!fp || !(fp.puede || fp.vista)) return "";
   const n = firmablesPrev(documentos).length;
   if (!n) return "";
+  if (fp.vista) {
+    return `<div class="firma-posterior firma-vista">
+      <span>Este envío salió sin su firma: le ${n === 1 ? "falta en 1 documento" : `faltan en ${n} documentos`}.</span>
+      <button class="bt bt--chico" type="button" disabled>Firmar como prevencionista (${n})</button>
+      <span class="sub vista-pie"><b>Vista previa:</b> esto lo ve Karen${fp.firma_guardada ? ""
+        : " cuando haya guardado su firma; mientras tanto le aparece un aviso para guardarla"}.
+        Solo su cuenta puede firmar.</span>
+    </div>`;
+  }
   if (!fp.firma) {
     return aviso("ojo", "Falta su firma en este envío. ",
       "Para firmarlo, primero guarde su firma en «Mandar a firmar», más arriba.");
