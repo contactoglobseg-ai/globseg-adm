@@ -4682,6 +4682,10 @@ const DOCS = {
     /* La firma de la prevencionista: si la pone en este envío, y si está
        dibujando una nueva para guardar en su cuenta. */
     firmoYo: false, dibujandoFirma: false,
+    /* Documentos por trabajador (17-12-2026): los filtros, lo leído y qué
+       personas tienen abierto su detalle. */
+    pt: { instalacion: "", trabajador: "", soloPendientes: false, filas: null,
+          abiertos: new Set(), cargando: false },
   },
 };
 
@@ -5384,6 +5388,9 @@ async function pintarPrevencion() {
   const P = DOCS.prev;
 
   if (!P.datos) {
+    // Lo de «por trabajador» se vuelve a leer junto con todo lo demás: un
+    // envío nuevo cambia sus cuentas.
+    P.pt.filas = null;
     try {
       P.datos = await pedir("/documentos/prevencion"
         + (P.carpetaFiltro ? `?instalacion=${encodeURIComponent(P.carpetaFiltro)}` : "")
@@ -5564,6 +5571,8 @@ async function pintarPrevencion() {
 
     <div id="d-envio"></div>
 
+    <div id="d-portrab">${seccionPorTrabajador(P)}</div>
+
     ${seccionBiblioteca(P)}
 
     ${seccionMandante(P)}
@@ -5636,6 +5645,8 @@ async function pintarPrevencion() {
   conectarSeleccion("e", P.selEnvios, () => descargarEnvios()
     .catch(e => decir($("#m-sel-e"), e.message, "error")));
   if (P.envio) pintarEnvio().catch(() => {});
+  conectarPorTrabajador(P);
+  if (!P.pt.filas && !P.pt.cargando) cargarPorTrabajador(P).catch(() => {});
   conectarBiblioteca(P);
   conectarCarpeta(P);
   // Solo se repinta esta sección: repintar Prevención entera perdería lo que
@@ -5652,6 +5663,170 @@ async function pintarPrevencion() {
 }
 
 
+
+/**
+ * Documentos por trabajador: a cada uno qué se le mandó, qué firmó y qué le
+ * falta. Pedido por la prevencionista el 17-12-2026 para revisar a una
+ * persona o una instalación entera, sin abrir envío por envío.
+ *
+ * Se repinta sola (en #d-portrab): repintar Prevención entera volvería a
+ * dibujar el PDF de arriba y perdería lo que se esté llenando.
+ */
+function seccionPorTrabajador(P) {
+  const T = P.pt;
+  const personas = P.datos.personas || [];
+  const instalaciones = [...new Map(personas.filter(x => x.instalacion_id)
+    .map(x => [x.instalacion_id, x.instalacion])).entries()]
+    .sort((a, b) => String(a[1]).localeCompare(String(b[1]), "es"));
+  const elegibles = T.instalacion
+    ? personas.filter(x => String(x.instalacion_id) === String(T.instalacion))
+    : personas;
+  const filas = (T.filas || []).filter(x => !T.soloPendientes || x.pendientes > 0);
+  const suma = k => filas.reduce((n, x) => n + Number(x[k] || 0), 0);
+
+  return `
+  <section class="caja" id="sec-portrab">
+    <div class="caja__tit"><h2>Documentos por trabajador</h2>
+      <span class="nota">${T.filas ? cuantos(filas.length, "persona", "personas") : ""}</span></div>
+    <p class="sub" style="padding:0 16px 12px">Lo que se le ha mandado a firmar a cada uno
+      desde Prevención, lo que ya firmó y lo que tiene pendiente. Solo personal activo.</p>
+
+    <div class="rejilla">
+      <label class="campo" style="grid-column:span 2"><span>Instalación</span>
+        <select id="pt-instalacion">
+          <option value="">Todas</option>
+          ${instalaciones.map(([id, nom]) => `<option value="${id}"${
+            String(id) === String(T.instalacion) ? " selected" : ""}>${esc(nom)}</option>`).join("")}
+        </select></label>
+      <label class="campo" style="grid-column:span 2"><span>Trabajador</span>
+        <select id="pt-trabajador">
+          <option value="">Todos${T.instalacion ? " los de esa instalación" : ""}</option>
+          ${elegibles.map(x => `<option value="${x.id}"${
+            String(x.id) === String(T.trabajador) ? " selected" : ""}>${esc(x.nombre)} · ${
+            esc(rutLindoSeguro(x.rut))}</option>`).join("")}
+        </select></label>
+    </div>
+    <div class="pie-form" style="padding-top:0">
+      <label style="display:flex;gap:9px;align-items:center;font-size:.86rem;cursor:pointer">
+        <input type="checkbox" id="pt-pend"${T.soloPendientes ? " checked" : ""}
+          style="${ESTILO_CASILLA}">
+        <span>Solo los que tienen pendientes de firma</span></label>
+      <span class="mensaje" id="m-pt"></span>
+    </div>
+
+    ${!T.filas ? `<p class="sub" style="padding:0 16px 12px">${T.cargando
+        ? "Cargando…" : "Elija un filtro para ver el detalle."}</p>`
+      : !filas.length ? `<p class="sub" style="padding:0 16px 12px">${T.soloPendientes
+        ? "Nadie de esta lista tiene documentos pendientes de firma."
+        : "No hay nadie activo con ese filtro."}</p>`
+      : `<div class="desliza"><table class="envios" style="min-width:820px">
+        <thead><tr><th>Nombre</th><th>Instalación</th>
+          <th style="text-align:right">Enviados</th><th style="text-align:right">Firmados</th>
+          <th style="text-align:right">Pendientes de firma</th><th></th></tr></thead><tbody>
+        ${filas.map(x => filaPorTrabajador(x, T.abiertos.has(x.id))).join("")}
+        </tbody>
+        <tfoot><tr><td colspan="2"><b>Total</b></td>
+          <td class="nowrap" style="text-align:right"><b>${suma("enviados")}</b></td>
+          <td class="nowrap" style="text-align:right"><b>${suma("firmados")}</b></td>
+          <td class="nowrap" style="text-align:right"><b>${suma("pendientes")}</b></td>
+          <td></td></tr></tfoot>
+      </table></div>`}
+  </section>`;
+}
+
+function filaPorTrabajador(x, abierto) {
+  const pend = x.pendientes
+    ? `<span class="sello e-solicitar_oc">${x.pendientes}</span>`
+    : (x.enviados ? `<span class="sello e-cerrado">0</span>` : "0");
+  return `<tr>
+    <td><b style="font-weight:500">${esc(x.nombre)}</b><br>
+      <span class="sub" style="margin:0;font-size:.76rem">${esc(rutLindoSeguro(x.rut))}${
+        x.cargo ? " · " + esc(x.cargo) : ""}</span></td>
+    <td>${esc(x.instalacion || "—")}</td>
+    <td class="nowrap" style="text-align:right">${x.enviados}</td>
+    <td class="nowrap" style="text-align:right">${x.firmados}</td>
+    <td class="nowrap" style="text-align:right">${pend}</td>
+    <td class="celda-acciones">${x.enviados ? `<button class="bt bt--fino" type="button"
+      data-ptver="${x.id}">${abierto ? "Ocultar" : "Ver documentos"}</button>` : ""}</td>
+  </tr>${abierto ? `<tr><td colspan="6" style="background:var(--fondo-suave, transparent)">
+    <table class="envios" style="margin:4px 0 8px">
+      <thead><tr><th>Documento</th><th>N°</th><th>Enviado</th><th>Estado</th><th></th></tr></thead>
+      <tbody>${x.documentos.map(d => `<tr>
+        <td>${esc(d.documento)}${d.archivo
+          ? `<br><span class="sub" style="margin:0;font-size:.76rem">${esc(d.archivo)}</span>` : ""}</td>
+        <td class="nowrap">${esc(d.numero || "—")}</td>
+        <td class="nowrap">${fecha(String(d.enviado_en || "").slice(0, 10))}</td>
+        <td>${d.estado === "firmado"
+          ? `<span class="sello e-cerrado">Firmado</span>${d.firmado_en
+            ? ` <span class="sub" style="display:inline;margin:0">el ${esc(cuando(d.firmado_en))}</span>` : ""}`
+          : '<span class="sello e-solicitar_oc">Pendiente de firma</span>'}</td>
+        <td class="celda-acciones"><button class="bt bt--fino bt--chico" type="button"
+          data-ptabrir="${d.id}">Abrir</button></td>
+      </tr>`).join("")}</tbody>
+    </table></td></tr>` : ""}`;
+}
+
+async function cargarPorTrabajador(P) {
+  const T = P.pt;
+  T.cargando = true;
+  repintarPorTrabajador(P);
+  try {
+    const q = new URLSearchParams();
+    if (T.instalacion) q.set("instalacion", T.instalacion);
+    if (T.trabajador) q.set("trabajador", T.trabajador);
+    const { trabajadores } = await pedir("/documentos/prevencion/trabajadores"
+      + (q.toString() ? "?" + q : ""));
+    T.filas = trabajadores;
+    // Con una sola persona, su detalle se abre solo.
+    if (trabajadores.length === 1) T.abiertos.add(trabajadores[0].id);
+  } finally {
+    T.cargando = false;
+    repintarPorTrabajador(P);
+  }
+}
+
+function repintarPorTrabajador(P) {
+  const caja = $("#d-portrab");
+  if (!caja) return;
+  caja.innerHTML = seccionPorTrabajador(P);
+  conectarPorTrabajador(P);
+}
+
+function conectarPorTrabajador(P) {
+  const T = P.pt;
+  const recargar = () => cargarPorTrabajador(P)
+    .catch(e => decir($("#m-pt"), e.message, "error"));
+  if ($("#pt-instalacion")) {
+    $("#pt-instalacion").onchange = e => {
+      T.instalacion = e.target.value;
+      // Si el trabajador elegido no es de esa instalación, se suelta.
+      const sigue = (P.datos.personas || []).some(x => String(x.id) === String(T.trabajador)
+        && (!T.instalacion || String(x.instalacion_id) === String(T.instalacion)));
+      if (!sigue) T.trabajador = "";
+      T.abiertos.clear();
+      recargar();
+    };
+  }
+  if ($("#pt-trabajador")) {
+    $("#pt-trabajador").onchange = e => {
+      T.trabajador = e.target.value; T.abiertos.clear(); recargar();
+    };
+  }
+  if ($("#pt-pend")) {
+    $("#pt-pend").onchange = e => { T.soloPendientes = e.target.checked; repintarPorTrabajador(P); };
+  }
+  for (const b of document.querySelectorAll("[data-ptver]")) {
+    b.onclick = () => {
+      const id = Number(b.dataset.ptver);
+      if (T.abiertos.has(id)) T.abiertos.delete(id); else T.abiertos.add(id);
+      repintarPorTrabajador(P);
+    };
+  }
+  for (const b of document.querySelectorAll("[data-ptabrir]")) {
+    b.onclick = () => abrirDocumento(Number(b.dataset.ptabrir))
+      .catch(e => decir($("#m-pt"), e.message, "error"));
+  }
+}
 
 /**
  * La biblioteca: documentos que se suben una vez y se mandan muchas.

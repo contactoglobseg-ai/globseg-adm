@@ -2031,6 +2031,16 @@ async function api(request, env, url, usuario) {
         return json(r, 201);
       }
 
+      // Por trabajador: qué se le mandó, qué firmó y qué le falta. Con los
+      // mismos datos de la gente que el resto de la pantalla (nombre, RUT,
+      // cargo e instalación), nada de sueldos.
+      if (sub === '/prevencion/trabajadores' && metodo === 'GET') {
+        return json({ trabajadores: await prev.documentosPorTrabajador(env, {
+          trabajador: url.searchParams.get('trabajador') || '',
+          instalacion: url.searchParams.get('instalacion') || '',
+        }) });
+      }
+
       // La prevencionista firma un envío que ya salió sin su firma.
       const mFirmaPrev = sub.match(/^\/prevencion\/([a-f0-9]{8,40})\/firmar-prevencionista$/);
       if (mFirmaPrev && metodo === 'POST') {
