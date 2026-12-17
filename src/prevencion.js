@@ -496,6 +496,86 @@ export async function verEnvio(env, envioId) {
 }
 
 /**
+ * Los documentos de cada trabajador: cuántos se le mandaron, cuántos firmó y
+ * cuáles le faltan.
+ *
+ * Lo pidió la prevencionista el 17-12-2026. «Lo mandado a firmar» contesta
+ * «¿quién falta en este envío?»; esto contesta la otra pregunta, la de la
+ * fiscalización en terreno: «¿qué tiene firmado este guardia?», o «¿qué le
+ * falta a la gente de esta instalación?».
+ *
+ * Solo cuenta lo que salió de Prevención (los que tienen `envio_id`). Los
+ * anulados no cuentan como enviados: se anularon para mandar otro.
+ * Sale la gente activa, que es la que hay que tener al día.
+ *
+ * No necesita migración: lee `documentos_generados` y `firmas_documento`.
+ */
+export async function documentosPorTrabajador(env, { trabajador, instalacion } = {}) {
+  let personas = await destinatarios(env);
+  if (instalacion) personas = personas.filter((p) => String(p.instalacion_id) === String(instalacion));
+  if (trabajador) personas = personas.filter((p) => String(p.id) === String(trabajador));
+  if (!personas.length) return [];
+
+  const ids = personas.map((p) => Number(p.id)).filter(Boolean);
+  // Con un filtro se piden solo los de esa gente; sin filtro, todos los
+  // enviados (la lista de ids de toda la empresa haría la URL demasiado larga).
+  const filtroGente = (instalacion || trabajador) ? `&trabajador_id=in.(${ids.join(',')})` : '';
+  const docs = await todas(env, 'documentos_generados?select=id,numero,titulo,estado,'
+    + 'trabajador_id,tipo_documento,archivo_nombre,creado_en,envio_id,documento_id'
+    + '&envio_id=not.is.null&estado=neq.anulado' + filtroGente
+    + '&order=creado_en.desc,id.desc');
+
+  // Cuándo firmó el trabajador cada uno. De a 150 ids por pasada.
+  const firmados = docs.filter((d) => d.estado === 'firmado').map((d) => d.id);
+  const cuando = new Map();
+  for (let i = 0; i < firmados.length; i += 150) {
+    const filas = await buscar(env, 'firmas_documento?select=documento_id,firmado_en'
+      + `&rol=eq.trabajador&documento_id=in.(${firmados.slice(i, i + 150).join(',')})`);
+    for (const f of filas) cuando.set(f.documento_id, f.firmado_en);
+  }
+
+  const nombreTipo = new Map((await buscar(env, 'tipos_documento?select=codigo,nombre'))
+    .map((t) => [t.codigo, t.nombre]));
+
+  const dePersona = new Map(personas.map((p) => [Number(p.id), []]));
+  for (const d of docs) {
+    const lista = dePersona.get(Number(d.trabajador_id));
+    if (!lista) continue; // alguien que ya no está activo, o de otra instalación
+    lista.push({
+      id: d.id, numero: d.numero, estado: d.estado,
+      documento: nombreTipo.get(d.tipo_documento) || d.titulo || d.tipo_documento || '—',
+      archivo: d.archivo_nombre, enviado_en: d.creado_en,
+      firmado_en: cuando.get(d.id) || null, en_ficha: Boolean(d.documento_id),
+    });
+  }
+
+  return personas.map((p) => {
+    const documentos = dePersona.get(Number(p.id)) || [];
+    const firmadosP = documentos.filter((d) => d.estado === 'firmado').length;
+    return {
+      id: p.id, nombre: p.nombre, rut: p.rut, cargo: p.cargo,
+      instalacion: p.instalacion, instalacion_id: p.instalacion_id,
+      enviados: documentos.length,
+      firmados: firmadosP,
+      pendientes: documentos.length - firmadosP,
+      // Los que faltan primero: es lo que se viene a buscar.
+      documentos: [...documentos.filter((d) => d.estado !== 'firmado'),
+                   ...documentos.filter((d) => d.estado === 'firmado')],
+    };
+  });
+}
+
+/** Todas las filas, de a mil: Supabase corta cada respuesta en mil. */
+async function todas(env, ruta) {
+  const salida = [];
+  for (let desde = 0; ; desde += 1000) {
+    const filas = await buscar(env, `${ruta}&limit=1000&offset=${desde}`);
+    salida.push(...filas);
+    if (filas.length < 1000) return salida;
+  }
+}
+
+/**
  * La prevencionista firma documentos de un envío que ya salió sin su firma:
  * los que los guardias ya firmaron y los que todavía no.
  *
