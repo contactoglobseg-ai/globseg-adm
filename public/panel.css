@@ -940,3 +940,18 @@ details.anuladas table{margin-top:8px}
   color:var(--texto-3);background:#fff;border:1px dashed var(--borde);border-radius:6px}
 .firma-guardada .sub{margin:0}
 .vista-pie{flex-basis:100%;margin:0;font-size:.78rem}
+
+/* Inicio · Documentos por firmar (18-12-2026) */
+.ini-porfirmar{margin-bottom:16px}
+.ini-firmar button[aria-current]{background:var(--sup-3)}
+.ini-firmar__ir{flex:none;font-size:.8rem;font-weight:600;color:var(--acento);white-space:nowrap}
+.ini-firma{margin-top:14px;padding-top:14px;border-top:1px solid var(--borde-suave)}
+.ini-firma__tit b{display:block;font-size:1rem}
+.ini-firma__tit small{color:var(--texto-3);font-size:.82rem}
+.ini-firma__doc{margin-top:12px;max-height:70vh;overflow:auto;border:1px solid var(--borde-suave);border-radius:var(--r-s)}
+.ini-firma__firma{margin-top:14px}
+.ini-firma__eti{margin:0 0 8px;font-weight:600;font-size:.92rem}
+.ini-firma__leido{display:flex;gap:8px;align-items:flex-start;justify-content:flex-start;margin-top:10px;font-size:.84rem;color:var(--texto-2);cursor:pointer;text-align:left}
+.ini-firma__leido span{flex:1;min-width:0}
+.ini-firma__leido input{flex:none;width:18px;height:18px;margin:2px 0 0}
+.ini-firma__pie{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}

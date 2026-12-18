@@ -93,6 +93,8 @@ try {
 </div>
 
 <script src="apariencia.js"></script>
+<script src="firma.js"></script>
+<script src="visorpdf.js"></script>
 <script src="comun.js"></script>
 <script>
 "use strict";
@@ -5310,6 +5312,7 @@ const ICONO_INICIO = {
   ventas: '<path d="M6 18 18 6M9 6h9v9"/>',
   operaciones: '<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6L12 3Z"/>',
   contabilidad: '<rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/>',
+  firmar: '<path d="M4 19.5c2.5-1 4-3.6 5.4-7.4.8-2.2 2.6-2.2 2.4.2-.3 3.2-1.6 5.8.2 5.8 1.4 0 2.2-2.4 3.4-2.4 1 0 1 1.6 2.2 1.6.9 0 1.6-.6 2.4-1.3"/><path d="M4 21h16"/>',
   personas: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9.5" r="2.4"/><path d="M15.8 14.2c2.4-.3 4.3 1.2 4.7 4"/>',
   flecha: '<path d="M7 17 17 7M9 7h8v8"/>',
 };
@@ -5394,6 +5397,118 @@ async function pintarPorFacturar() {
   for (const b of caja.querySelectorAll("[data-ir]")) b.onclick = () => ir(b.dataset.ir);
 }
 
+/* «Documentos por firmar» (18-12-2026, pedido de gerencia): lo que espera la
+   firma de la empresa, a la vista en cuanto José Garrido entra al panel, sin
+   tener que ir a Personas. Son los contratos y anexos de siempre y, desde
+   ahora, los documentos de prevención que la prevencionista le manda —el mapa
+   de riesgos, el programa anual—. La ven las cuentas de
+   FIRMA_EMPRESA_USUARIOS (José, y Joaquín que firma por él en un caso
+   extremo); al resto el servidor le contesta `visible: false` y la caja no
+   sale. Se firma acá mismo: se abre, se lee, se dibuja la firma y se confirma
+   que se leyó, igual que en Personas → Documentos. */
+const FIRMAR = { abierto: null, lienzo: null, lista: [] };
+const rolFirma = r => ({ trabajador: "el trabajador", empleador: "la empresa",
+  prevencionista: "la prevencionista", arrendador: "el arrendador" }[r] || r);
+
+async function pintarPorFirmar(mensaje) {
+  const caja = $("#ini-firmar-cuerpo");
+  if (!caja || estado.vista !== "inicio") return;
+  const r = await pedir("/documentos/por-firmar-empresa");
+  if (!r.visible) { $("#ini-firmar")?.remove(); return; }
+  if (!document.body.contains(caja)) return;
+  $("#ini-firmar").hidden = false;
+  const lista = FIRMAR.lista = r.documentos || [];
+  const dias = iso => Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86400000));
+  $("#ini-firmar-sub").textContent = lista.length
+    ? `${lista.length} ${lista.length === 1 ? "documento espera" : "documentos esperan"} la firma de la empresa`
+    : "Nada pendiente";
+  caja.innerHTML = (mensaje ? `<p class="ini-vacio ini-vacio--ok">${esc(mensaje)}</p>` : "")
+    + (lista.length ? `<ul class="ini-fac ini-firmar">${lista.map(d => {
+      const deEmpresa = !d.trabajador;
+      const nombre = deEmpresa ? d.titulo : d.plantilla_nombre;
+      const quien = deEmpresa ? "Documento de la empresa" : d.trabajador;
+      const otras = d.faltan_otros.length ? `falta ${d.faltan_otros.map(rolFirma).join(" y ")}`
+        : d.firmaron_otros.length ? `ya firmó ${d.firmaron_otros.map(rolFirma).join(" y ")}` : "";
+      const n = dias(d.creado_en);
+      return `<li><button type="button" data-firmar="${d.id}"${FIRMAR.abierto === d.id ? ' aria-current="true"' : ""}>
+        <span><b>N°${esc(d.numero)} · ${esc(nombre)}</b>
+          <small>${esc(quien)}${otras ? " · " + esc(otras) : ""} · ${n ? `hace ${n} día${n === 1 ? "" : "s"}` : "de hoy"}</small></span>
+        <span class="ini-firmar__ir">${FIRMAR.abierto === d.id ? "Abierto" : "Revisar y firmar"}</span></button></li>`;
+    }).join("")}</ul>`
+    : (mensaje ? "" : `<p class="ini-vacio ini-vacio--ok">No hay documentos esperando la firma de la empresa.</p>`))
+    + `<div id="ini-firmar-abierto"></div>`;
+  for (const b of caja.querySelectorAll("[data-firmar]")) {
+    b.onclick = () => abrirParaFirmar(Number(b.dataset.firmar))
+      .catch(e => decirFirma(e.message, "error"));
+  }
+  if (FIRMAR.abierto && lista.some(d => d.id === FIRMAR.abierto)) await abrirParaFirmar(FIRMAR.abierto, true);
+  else FIRMAR.abierto = null;
+}
+
+const decirFirma = (t, tipo) => { const m = $("#m-ini-firma"); if (m) decir(m, t, tipo); };
+
+async function abrirParaFirmar(id, sinDesplazar) {
+  FIRMAR.abierto = id;
+  for (const b of document.querySelectorAll("[data-firmar]")) {
+    const es = Number(b.dataset.firmar) === id;
+    b.toggleAttribute("aria-current", es);
+    b.querySelector(".ini-firmar__ir").textContent = es ? "Abierto" : "Revisar y firmar";
+  }
+  const caja = $("#ini-firmar-abierto");
+  caja.innerHTML = '<p class="ini-vacio">Abriendo el documento…</p>';
+  const { documento: d } = await pedir(`/documentos/${id}`);
+  const puestas = new Set(d.firmas.map(f => f.rol));
+  const toca = d.estado === "por_firmar" && d.firmantes.includes("empleador") && !puestas.has("empleador");
+  caja.innerHTML = `<div class="ini-firma">
+    <div class="ini-firma__tit"><b>${esc(d.titulo)}</b>
+      <small>N° ${esc(d.numero)}${d.archivo_paginas ? ` · ${d.archivo_paginas} ${d.archivo_paginas === 1 ? "hoja" : "hojas"}` : ""}
+        · lo mandó ${esc(d.creado_por || "—")}</small></div>
+    ${d.datos && d.datos.nota ? `<p class="ini-vacio" style="margin-top:6px">Nota: ${esc(d.datos.nota)}</p>` : ""}
+    ${d.tiene_archivo ? '<div id="ini-visor" class="ini-firma__doc"></div>'
+      : `<div class="documento ini-firma__doc">${esc(d.cuerpo || "")}</div>`}
+    ${d.firmas.length ? `<div class="firmas" style="margin:12px 0 0">${d.firmas.map(f => `
+      <div class="firma-hecha"><img src="${esc(f.imagen)}" alt="Firma de ${esc(f.nombre)}">
+        <div class="firma-linea" style="border-top:0;padding-top:0"><b style="color:var(--texto)">${esc(f.nombre)}</b><br>
+          Firmó ${esc(rolFirma(f.rol))}</div></div>`).join("")}</div>` : ""}
+    ${toca ? `<div class="ini-firma__firma">
+      <p class="ini-firma__eti">Firma de la empresa</p>
+      <canvas class="firma-lienzo" id="ini-lienzo"></canvas>
+      <label class="ini-firma__leido"><input type="checkbox" id="ini-leido">
+        <span>Leí el documento completo y firmo en representación de la empresa.</span></label>
+    </div>` : `<p class="ini-vacio">Este documento ya no espera la firma de la empresa.</p>`}
+    <div class="ini-firma__pie">
+      ${toca ? `<button class="bt" type="button" id="ini-firmar-bt">Firmar</button>
+        <button class="bt bt--fino" type="button" id="ini-limpiar">Borrar y firmar de nuevo</button>` : ""}
+      <button class="bt bt--fino" type="button" id="ini-cerrar">Cerrar</button>
+      <span class="mensaje" id="m-ini-firma"></span>
+    </div>
+  </div>`;
+  if (d.tiene_archivo) VisorPdf.dibujar($("#ini-visor"), `/api/documentos/${d.id}/archivo`).catch(() => {});
+  $("#ini-cerrar").onclick = () => { FIRMAR.abierto = null; caja.innerHTML = "";
+    for (const b of document.querySelectorAll("[data-firmar]")) {
+      b.removeAttribute("aria-current"); b.querySelector(".ini-firmar__ir").textContent = "Revisar y firmar"; } };
+  if (toca) {
+    const lienzo = Firma.conectar($("#ini-lienzo"));
+    $("#ini-limpiar").onclick = () => lienzo.limpiar();
+    $("#ini-firmar-bt").onclick = async () => {
+      try {
+        if (lienzo.vacio()) throw new Error("Falta firmar en el recuadro.");
+        if (!$("#ini-leido").checked) throw new Error("Falta marcar que leyó el documento.");
+        $("#ini-firmar-bt").disabled = true;
+        decirFirma("Guardando la firma…");
+        await pedir(`/documentos/${d.id}/firma`, { method: "POST",
+          body: JSON.stringify({ imagen: lienzo.png(), leido: true }) });
+        FIRMAR.abierto = null;
+        await pintarPorFirmar(`Listo: N°${d.numero} quedó con la firma de la empresa.`);
+      } catch (e) {
+        if ($("#ini-firmar-bt")) $("#ini-firmar-bt").disabled = false;
+        decirFirma(e.message, "error");
+      }
+    };
+  }
+  if (!sinDesplazar) caja.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 async function pintarInicio() {
   const u = estado.usuario;
   const verCal = abreVista("calendario");
@@ -5420,6 +5535,14 @@ async function pintarInicio() {
         <span><b>${esc(u.nombre)}</b><small>${esc(rotuloRol(u.rol))} · ${esc(u.usuario)}</small></span>
       </div>
     </header>
+
+    ${tienePermiso("documentos", "rrhh") ? `<section class="ini-caja ini-porfirmar" id="ini-firmar" hidden>
+      <div class="ini-caja__tit">
+        <span class="ini-acc__ico ini-tono--rojo">${icono("firmar")}</span>
+        <span><b>Documentos por firmar</b><small id="ini-firmar-sub">Revisando…</small></span>
+      </div>
+      <div id="ini-firmar-cuerpo"><p class="ini-vacio">Cargando…</p></div>
+    </section>` : ""}
 
     <div class="ini-rejilla">
       <section class="ini-caja ini-cal">
@@ -5458,6 +5581,9 @@ async function pintarInicio() {
   for (const b of document.querySelectorAll(".inicio [data-ir]")) b.onclick = () => ir(b.dataset.ir);
 
   pintarMisTareasInicio().catch(() => {});
+  // Solo se muestra cuando el servidor dice que a esta cuenta le toca: así la
+  // caja no parpadea para quien no firma por la empresa.
+  if ($("#ini-firmar")) pintarPorFirmar().catch(() => $("#ini-firmar")?.remove());
   if (abreVista("panel")) pintarPorFacturar().catch(e => {
     const c = $("#ini-fac-cuerpo");
     if (c) c.innerHTML = `<p class="ini-vacio">No se pudo revisar: ${esc(e.message)}</p>`;

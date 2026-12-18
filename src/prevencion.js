@@ -96,6 +96,24 @@ export const puedeFirmarComoPrevencionista = (env, usuario) =>
     .map((u) => u.trim().toLowerCase()).filter(Boolean)
     .includes(String(usuario || '').toLowerCase());
 
+/**
+ * Documentos de la empresa que firma José Garrido, sin trabajador.
+ *
+ * Los pidió la gerencia el 18-12-2026: el mapa de riesgos (MIPER), el
+ * programa anual o un procedimiento no los firma ningún guardia sino el
+ * representante legal. La prevencionista los manda desde la misma pantalla,
+ * eligiendo «Para la firma de la empresa», y a José le aparecen en el Inicio
+ * del panel junto con los contratos que ya esperaban su firma.
+ *
+ * Es **un solo documento** por envío, con `trabajador_id` en null. Si ella
+ * marca su propia firma, va como «elaboró» con la misma regla de siempre
+ * (confirmar en el momento), y el documento queda firmado cuando firma la
+ * empresa.
+ */
+export const PLANTILLA_PARA_EMPRESA = 'prevencion_para_empresa';
+export const PLANTILLA_PARA_EMPRESA_RELATOR = 'prevencion_para_empresa_relator';
+export const MIGRACION_PARA_EMPRESA = '20261218120000_prevencion_para_empresa.sql';
+
 const avisoRelator = () => `Falta aplicar la migración ${MIGRACION_RELATOR} en Supabase `
   + 'para firmar como prevencionista. Mandar a firmar sin su firma sigue andando.';
 
@@ -260,22 +278,48 @@ export async function enviar(env, quien, { bytes, nombre }, datos, contexto = {}
   // -------------------------------------------------------------- el tipo
   // El del documento guardado manda si no se pidió otro: el IRL guardado ya
   // sabe que es un IRL, y volver a preguntarlo es una forma de equivocarse.
-  const codigo = limpio(datos?.tipo, 40) || guardado?.tipo_documento || null;
-  const lista = await tipos(env);
-  const tipo = lista.find((t) => t.codigo === codigo);
+  const paraEmpresa = datos?.destino === 'empresa';
+  let tituloEmpresa = null;
+  let tipo;
+  if (paraEmpresa) {
+    // Lo que es se elige de la misma lista de la carpeta de la empresa: un
+    // MIPER no es un tipo de documento de trabajador.
+    const clase = limpio(datos?.clase, 40);
+    if (!NOMBRE_CLASE[clase]) {
+      return { error: 'Elija qué documento es: matriz de riesgos, programa anual, '
+                      + 'procedimiento…', status: 400 };
+    }
+    tituloEmpresa = limpio(datos?.titulo, 200);
+    if (!tituloEmpresa) {
+      return { error: 'Escriba el título del documento, por ejemplo «Matriz de riesgos 2027 '
+                      + '— Parque Domeyko». Es lo que José ve en su lista.', status: 400 };
+    }
+    tipo = { codigo: null, clase, nombre: NOMBRE_CLASE[clase], base_legal: null };
+    const p = await primero(env, 'plantillas_documento?select=codigo'
+      + `&codigo=eq.${PLANTILLA_PARA_EMPRESA}`);
+    if (!p) {
+      return { error: `Falta aplicar la migración ${MIGRACION_PARA_EMPRESA} en Supabase para `
+                      + 'mandar documentos a la firma de la empresa.', status: 503 };
+    }
+  }
+  const codigo = paraEmpresa ? null : (limpio(datos?.tipo, 40) || guardado?.tipo_documento || null);
+  const lista = paraEmpresa ? [] : await tipos(env);
+  if (!paraEmpresa) tipo = lista.find((t) => t.codigo === codigo);
   if (!tipo) {
     return { error: 'Elija qué documento de prevención es. Los que el sistema conoce son: '
                     + lista.map((t) => t.nombre).join(', ') + '.', status: 400 };
   }
 
   // -------------------------------------------------------- los que firman
-  const pedidos = Array.isArray(datos?.trabajadores)
+  const pedidos = paraEmpresa ? [] : Array.isArray(datos?.trabajadores)
     ? [...new Set(datos.trabajadores.map((n) => Number(n)).filter(Number.isInteger))]
     : [];
-  if (!pedidos.length) return { error: 'No marcó a nadie', status: 400 };
+  if (!paraEmpresa && !pedidos.length) return { error: 'No marcó a nadie', status: 400 };
 
-  const gente = await buscar(env,
-    `trabajadores?select=id,nombre,rut,activo&id=in.(${pedidos.join(',')})`);
+  // Para la empresa hay un solo «destinatario», sin persona: el documento.
+  const gente = paraEmpresa ? [{ id: null, nombre: tituloEmpresa, activo: true }]
+    : await buscar(env,
+      `trabajadores?select=id,nombre,rut,activo&id=in.(${pedidos.join(',')})`);
   const activos = gente.filter((t) => t.activo !== false);
   // Quién quedó fuera se dice con nombre, no se cuenta. Una persona que
   // desaparece del envío sin aviso es una persona que no firmó el IRL y nadie
@@ -310,7 +354,7 @@ export async function enviar(env, quien, { bytes, nombre }, datos, contexto = {}
   // **Congeladas al enviar.** Si mañana alguien mueve el recuadro de firma del
   // documento guardado, lo que ya se firmó tiene que seguir sellándose donde
   // se firmó. Mismo criterio que el cuerpo de un contrato.
-  const conEmpresa = llevaEmpresa(tipo.codigo);
+  const conEmpresa = !paraEmpresa && llevaEmpresa(tipo.codigo);
   // También para contrato y anexo: con «firma_empresa» marcada, cada firma va
   // en su casilla. Sin puntos marcados sigue la franja al pie, como antes.
   const posiciones = guardado && Array.isArray(guardado.firmas) && guardado.firmas.length
@@ -350,7 +394,8 @@ export async function enviar(env, quien, { bytes, nombre }, datos, contexto = {}
       return { error: 'Primero guarde su firma: se dibuja una vez y se usa en cada envío '
                       + 'que usted confirme.', status: 409 };
     }
-    const p = await primero(env, `plantillas_documento?select=codigo&codigo=eq.${PLANTILLA_RELATOR}`);
+    const pr = paraEmpresa ? PLANTILLA_PARA_EMPRESA_RELATOR : PLANTILLA_RELATOR;
+    const p = await primero(env, `plantillas_documento?select=codigo&codigo=eq.${pr}`);
     if (!p) return { error: avisoRelator(), status: 503 };
   }
 
@@ -369,7 +414,9 @@ export async function enviar(env, quien, { bytes, nombre }, datos, contexto = {}
   const numeros = await siguientesNumeros(env, activos.length);
   const filas = activos.map((t, i) => ({
     numero: numeros[i],
-    plantilla: conEmpresa ? PLANTILLA_EMPRESA : conRelator ? PLANTILLA_RELATOR : PLANTILLA,
+    plantilla: paraEmpresa
+      ? (conRelator ? PLANTILLA_PARA_EMPRESA_RELATOR : PLANTILLA_PARA_EMPRESA)
+      : conEmpresa ? PLANTILLA_EMPRESA : conRelator ? PLANTILLA_RELATOR : PLANTILLA,
     titulo: `${tipo.nombre} — ${t.nombre}`,
     trabajador_id: t.id,
     tipo_documento: tipo.codigo,
@@ -396,6 +443,7 @@ export async function enviar(env, quien, { bytes, nombre }, datos, contexto = {}
     // puede corregir el año que viene.
     datos: {
       tipo: tipo.codigo, tipo_nombre: tipo.nombre, base_legal: tipo.base_legal || null,
+      ...(paraEmpresa ? { para_empresa: true, clase: tipo.clase, titulo: tituloEmpresa } : {}),
       archivo: nombreArchivo, paginas, nota,
       // Quién entregó el documento, con el nombre que tenía ese día. La hoja 11
       // del IRL lo pide impreso («DATOS INSTRUCTOR»), y se congela acá en vez
@@ -460,7 +508,8 @@ export async function enviar(env, quien, { bytes, nombre }, datos, contexto = {}
   }
 
   await anotar(env, quien, 'envio_prevencion', null, 'mandó a firmar un documento de prevención',
-    `${tipo.nombre} · ${activos.length} ${activos.length === 1 ? 'persona' : 'personas'}`
+    `${tipo.nombre} · ${paraEmpresa ? `para la firma de la empresa: ${tituloEmpresa}`
+      : `${activos.length} ${activos.length === 1 ? 'persona' : 'personas'}`}`
     + ` · ${nombreArchivo}`
     + (firmaRelator ? ` · firmado por ${firmaRelator.nombre} como prevencionista` : '')
     + (omitidos.length ? ` · quedaron fuera: ${omitidos.map((o) => o.nombre || o.id).join(', ')}` : ''));
@@ -471,6 +520,7 @@ export async function enviar(env, quien, { bytes, nombre }, datos, contexto = {}
     tipo_nombre: tipo.nombre,
     enviados: creados.length,
     firmado_prevencionista: Boolean(firmaRelator),
+    para_empresa: paraEmpresa,
     documentos: creados.map((d) => ({ id: d.id, numero: d.numero, titulo: d.titulo })),
     omitidos,
   };
