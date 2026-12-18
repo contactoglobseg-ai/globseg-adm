@@ -114,6 +114,19 @@ export const PLANTILLA_PARA_EMPRESA = 'prevencion_para_empresa';
 export const PLANTILLA_PARA_EMPRESA_RELATOR = 'prevencion_para_empresa_relator';
 export const MIGRACION_PARA_EMPRESA = '20261218120000_prevencion_para_empresa.sql';
 
+/**
+ * La prevencionista firma y además pide la firma de la empresa (18-12-2026).
+ *
+ * Al firmar —al mandar o después— Karen puede marcar «José Garrido también
+ * debe firmar». El documento pasa a esta plantilla, con los tres firmantes, y
+ * le aparece a José en el Inicio del panel. Solo se pide sobre documentos que
+ * ya llevan la firma de ella: es «yo firmé, ahora firma la empresa».
+ */
+export const PLANTILLA_RELATOR_EMPRESA = 'prevencion_archivo_relator_empresa';
+export const MIGRACION_RELATOR_EMPRESA = '20261218180000_prevencion_pide_empresa.sql';
+const avisoPideEmpresa = () => `Falta aplicar la migración ${MIGRACION_RELATOR_EMPRESA} en `
+  + 'Supabase para pedir la firma de la empresa.';
+
 const avisoRelator = () => `Falta aplicar la migración ${MIGRACION_RELATOR} en Supabase `
   + 'para firmar como prevencionista. Mandar a firmar sin su firma sigue andando.';
 
@@ -394,9 +407,18 @@ export async function enviar(env, quien, { bytes, nombre }, datos, contexto = {}
       return { error: 'Primero guarde su firma: se dibuja una vez y se usa en cada envío '
                       + 'que usted confirme.', status: 409 };
     }
-    const pr = paraEmpresa ? PLANTILLA_PARA_EMPRESA_RELATOR : PLANTILLA_RELATOR;
+    const pr = paraEmpresa ? PLANTILLA_PARA_EMPRESA_RELATOR
+      : datos?.pedir_empresa === true ? PLANTILLA_RELATOR_EMPRESA : PLANTILLA_RELATOR;
     const p = await primero(env, `plantillas_documento?select=codigo&codigo=eq.${pr}`);
-    if (!p) return { error: avisoRelator(), status: 503 };
+    if (!p) {
+      return { error: pr === PLANTILLA_RELATOR_EMPRESA ? avisoPideEmpresa() : avisoRelator(),
+               status: 503 };
+    }
+  }
+  // Pedir la firma de José va **con** la firma de ella, nunca suelto.
+  const pideEmpresa = !paraEmpresa && conRelator && datos?.pedir_empresa === true;
+  if (datos?.pedir_empresa === true && !pideEmpresa && !paraEmpresa) {
+    return { error: 'La firma de la empresa se pide al firmar como prevencionista.', status: 400 };
   }
 
   if (!guardado) await arch.subir(env, ruta, bytes, reconocido.tipo);
@@ -416,7 +438,8 @@ export async function enviar(env, quien, { bytes, nombre }, datos, contexto = {}
     numero: numeros[i],
     plantilla: paraEmpresa
       ? (conRelator ? PLANTILLA_PARA_EMPRESA_RELATOR : PLANTILLA_PARA_EMPRESA)
-      : conEmpresa ? PLANTILLA_EMPRESA : conRelator ? PLANTILLA_RELATOR : PLANTILLA,
+      : conEmpresa ? PLANTILLA_EMPRESA
+      : pideEmpresa ? PLANTILLA_RELATOR_EMPRESA : conRelator ? PLANTILLA_RELATOR : PLANTILLA,
     titulo: `${tipo.nombre} — ${t.nombre}`,
     trabajador_id: t.id,
     tipo_documento: tipo.codigo,
@@ -512,6 +535,7 @@ export async function enviar(env, quien, { bytes, nombre }, datos, contexto = {}
       : `${activos.length} ${activos.length === 1 ? 'persona' : 'personas'}`}`
     + ` · ${nombreArchivo}`
     + (firmaRelator ? ` · firmado por ${firmaRelator.nombre} como prevencionista` : '')
+    + (pideEmpresa ? ' · pidió la firma de la empresa' : '')
     + (omitidos.length ? ` · quedaron fuera: ${omitidos.map((o) => o.nombre || o.id).join(', ')}` : ''));
 
   return {
@@ -521,6 +545,7 @@ export async function enviar(env, quien, { bytes, nombre }, datos, contexto = {}
     enviados: creados.length,
     firmado_prevencionista: Boolean(firmaRelator),
     para_empresa: paraEmpresa,
+    pidio_empresa: pideEmpresa,
     documentos: creados.map((d) => ({ id: d.id, numero: d.numero, titulo: d.titulo })),
     omitidos,
   };
@@ -655,10 +680,18 @@ export async function firmarEnvioComoPrevencionista(env, quien, envioId, cuerpo,
   const ya = new Set((await buscar(env, `firmas_documento?select=documento_id&rol=eq.${ROL_RELATOR}`
     + `&documento_id=in.(${docs.map((d) => d.id).join(',')})`)).map((f) => f.documento_id));
   const faltan = docs.filter((d) => !ya.has(d.id));
-  if (!faltan.length) return { error: 'Ya firmó todos los documentos de este envío', status: 409 };
+  const pide = cuerpo?.pedir_empresa === true;
+  if (!faltan.length && !pide) {
+    return { error: 'Ya firmó todos los documentos de este envío', status: 409 };
+  }
+  if (pide) {
+    const p = await primero(env, 'plantillas_documento?select=codigo'
+      + `&codigo=eq.${PLANTILLA_RELATOR_EMPRESA}`);
+    if (!p) return { error: avisoPideEmpresa(), status: 503 };
+  }
 
   const ahora = new Date().toISOString();
-  await insertar(env, 'firmas_documento', faltan.map((d) => ({
+  if (faltan.length) await insertar(env, 'firmas_documento', faltan.map((d) => ({
     documento_id: d.id,
     rol: ROL_RELATOR,
     nombre: firma.nombre,
@@ -671,9 +704,37 @@ export async function firmarEnvioComoPrevencionista(env, quien, envioId, cuerpo,
     ip_huella: contexto.ip_huella || null,
     agente: contexto.agente || null,
   })));
-  await anotar(env, quien, 'envio_prevencion', null, 'firmó como prevencionista un envío ya mandado',
-    `${faltan.length} documento${faltan.length === 1 ? '' : 's'} · envío ${envio}`);
-  return { ok: true, firmados: faltan.length };
+  if (faltan.length) {
+    await anotar(env, quien, 'envio_prevencion', null, 'firmó como prevencionista un envío ya mandado',
+      `${faltan.length} documento${faltan.length === 1 ? '' : 's'} · envío ${envio}`);
+  }
+  const pedidos = pide ? await pedirEmpresaEn(env, quien, envio, docs) : 0;
+  return { ok: true, firmados: faltan.length, pedidos_empresa: pedidos };
+}
+
+/**
+ * Pasa los documentos del envío a esperar también la firma de la empresa.
+ *
+ * Todos llevan ya la firma de ella (se llama recién después de firmar). Lo que
+ * estaba «firmado» —el guardia y ella ya firmaron— vuelve a «por firmar»,
+ * porque ahora falta José; el guardia no lo vuelve a ver, porque su lista
+ * salta lo que él ya firmó. Los contratos y anexos no se tocan: esos ya los
+ * firma la empresa por su propia plantilla.
+ */
+async function pedirEmpresaEn(env, quien, envio, docs) {
+  const cambian = docs.filter((d) => [PLANTILLA, PLANTILLA_RELATOR].includes(d.plantilla));
+  if (!cambian.length) return 0;
+  const ids = cambian.map((d) => d.id).join(',');
+  await actualizar(env, `documentos_generados?id=in.(${ids})`,
+    { plantilla: PLANTILLA_RELATOR_EMPRESA });
+  const yaFirmados = cambian.filter((d) => d.estado === 'firmado').map((d) => d.id);
+  if (yaFirmados.length) {
+    await actualizar(env, `documentos_generados?id=in.(${yaFirmados.join(',')})`,
+      { estado: 'por_firmar' });
+  }
+  await anotar(env, quien, 'envio_prevencion', null, 'pidió la firma de la empresa',
+    `${cambian.length} documento${cambian.length === 1 ? '' : 's'} · envío ${envio}`);
+  return cambian.length;
 }
 
 // =================================================== la carpeta de prevención

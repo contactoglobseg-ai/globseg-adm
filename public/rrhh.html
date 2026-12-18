@@ -4666,7 +4666,7 @@ const DOCS = {
     /* «Para quién» (18-12-2026): a los trabajadores, como siempre, o a la
        firma de la empresa —José Garrido—, para el mapa de riesgos y los demás
        papeles que no firma ningún guardia. */
-    destino: "trabajadores", clase: "", tituloEmp: "",
+    destino: "trabajadores", clase: "", tituloEmp: "", pideEmpresa: false,
     /* Lo de la carpeta, aparte: el formulario de arriba y el de abajo se
        llenan en momentos distintos y uno no tiene por qué borrar al otro. */
     carpeta: { clase: "", titulo: "", instalacion: "", emision: "", vence: "",
@@ -6502,6 +6502,11 @@ const selloEnvio = e => {
 
 /** Lo que pasó al mandar: cuántos salieron y, sobre todo, quién no. */
 function avisoResultado(r) {
+  if (r.pidio_empresa) {
+    return aviso("bien", "Mandado. ",
+      `${r.enviados} ${r.enviados === 1 ? "persona lo tiene" : "personas lo tienen"} para firmar, `
+      + "y José Garrido lo ve en el Inicio del panel para firmar por la empresa.");
+  }
   if (r.para_empresa) {
     return aviso("bien", "Mandado a la empresa. ",
       "José Garrido lo ve en el Inicio del panel, en «Documentos por firmar».");
@@ -6588,6 +6593,12 @@ function seccionFirmaRelator(P, conEmpresa) {
           : DOCS.prev.destino === "empresa" ? "Su firma queda en el documento (elaboró) y después firma la empresa."
           : "Su firma queda en cada documento del envío y después firma el trabajador."}</span></span>
     </label>
+    ${conEmpresa || P.destino === "empresa" ? "" : `<label class="pide-empresa" id="p-pide-caja"${P.firmoYo ? "" : " hidden"}>
+      <input type="checkbox" id="p-pide-emp"${P.pideEmpresa ? " checked" : ""} style="${ESTILO_CASILLA}">
+      <span><b style="font-weight:600">José Garrido también debe firmar</b><br>
+        <span class="sub" style="margin:0">Le aparece en el Inicio del panel, en «Documentos por firmar».
+          El documento queda firmado cuando firman usted, el trabajador y la empresa.</span></span>
+    </label>`}
     <div class="firma-guardada">
       <img src="${esc(f.imagen)}" alt="Su firma guardada">
       <div><b>${esc(f.nombre)}</b>${f.rut ? ` · ${esc(f.rut)}` : ""}<br>
@@ -6653,8 +6664,10 @@ function conectarFirmaRelator(P) {
     $("#p-firmo").onchange = e => {
       P.firmoYo = e.target.checked;
       $("#p-enviar").textContent = P.firmoYo ? "Firmar y enviar" : "Mandar a firmar";
+      if ($("#p-pide-caja")) $("#p-pide-caja").hidden = !P.firmoYo;
     };
   }
+  if ($("#p-pide-emp")) $("#p-pide-emp").onchange = e => { P.pideEmpresa = e.target.checked; };
   if ($("#p-fcambiar")) {
     $("#p-fcambiar").onclick = () => { P.dibujandoFirma = true; pintarPrevencion(); };
   }
@@ -6709,7 +6722,7 @@ async function enviarPrevencion() {
     if (!confirm(`¿Firmar y enviar?\n\nVa a firmar como prevencionista, con su firma `
       + `guardada, ${n === 1 ? "el documento" : `los ${n} documentos`} de este envío. `
       + `Después ${n === 1 ? "lo firma el trabajador" : "los firma cada trabajador"} `
-      + `desde su teléfono.\n\nQueda registrado con su cuenta, la hora y el documento.`)) {
+      + `desde su teléfono${P.pideEmpresa && $("#p-pide-emp") ? " y José Garrido desde el panel" : ""}.\n\nQueda registrado con su cuenta, la hora y el documento.`)) {
       return;
     }
   }
@@ -6734,6 +6747,7 @@ async function enviarPrevencion() {
       nota: P.nota,
       firma_prevencionista: firma,
       confirmo_firma: firma,
+      pedir_empresa: Boolean(firma && !paraEmpresa && P.pideEmpresa && $("#p-pide-emp")),
     }));
     // Sin `content-type` a mano: lo pone el navegador con el límite entre
     // partes que él mismo inventa, y escribirlo lo rompe.
@@ -6750,6 +6764,7 @@ async function enviarPrevencion() {
     P.marcados.clear();
     if (paraEmpresa) { P.clase = ""; P.tituloEmp = ""; }
     P.firmoYo = false;           // la próxima vez se vuelve a decidir
+    P.pideEmpresa = false;
     P.datos = null;              // para que la lista de envíos traiga el nuevo
     P.envio = cuerpo.envio_id;
     decir($("#m-prev"), "");
@@ -6825,6 +6840,10 @@ async function pintarEnvio() {
     $("#p-firmar-posterior").onclick = () => firmarPosterior(documentos)
       .catch(e => { $("#p-firmar-posterior").disabled = false; decir($("#m-envio"), e.message, "error"); });
   }
+  if ($("#p-pedir-emp")) {
+    $("#p-pedir-emp").onclick = () => pedirFirmaEmpresa(documentos)
+      .catch(e => { $("#p-pedir-emp").disabled = false; decir($("#m-envio"), e.message, "error"); });
+  }
   const sinFicha = () => documentos.some(d => DOCS.prev.selDocs.has(d.id) && !d.documento_id);
   const botonFichas = () => { $("#sel-d-fichas").disabled = !sinFicha(); };
   conectarSeleccion("d", DOCS.prev.selDocs, () => descargarFirmados()
@@ -6839,11 +6858,27 @@ async function pintarEnvio() {
 const firmablesPrev = docs => docs.filter(d => d.estado !== "anulado" && !d.firma_prevencionista
   && d.plantilla !== "archivo_con_empresa");
 
+/* Los del envío a los que se les puede pedir la firma de José: los de
+   prevención de un trabajador que todavía no la piden. */
+const pidiblesEmpresa = docs => docs.filter(d => d.estado !== "anulado"
+  && ["prevencion_archivo", "prevencion_archivo_relator"].includes(d.plantilla));
+
 function botonFirmaPosterior(documentos) {
   const fp = DOCS.prev.datos && DOCS.prev.datos.firma_prevencion;
   if (!fp || !(fp.puede || fp.vista)) return "";
   const n = firmablesPrev(documentos).length;
-  if (!n) return "";
+  const pidibles = pidiblesEmpresa(documentos).length;
+  const yaPedidos = documentos.filter(d => d.plantilla === "prevencion_archivo_relator_empresa"
+    && d.estado !== "anulado").length;
+  if (!n && fp.puede && fp.firma && pidibles) {
+    // Ya firmó todo: le queda pedir la firma de José.
+    return `<div class="firma-posterior">
+      <span>Usted ya firmó este envío.${yaPedidos ? ` José Garrido ya tiene ${yaPedidos} para firmar.` : ""}</span>
+      <button class="bt bt--chico" type="button" id="p-pedir-emp">Pedir la firma de José Garrido (${pidibles})</button>
+    </div>`;
+  }
+  if (!n) return yaPedidos ? `<p class="sub" style="padding:0 16px 8px">Este envío espera también la firma
+    de José Garrido: le aparece en el Inicio del panel.</p>` : "";
   if (fp.vista) {
     return `<div class="firma-posterior firma-vista">
       <span>Este envío salió sin su firma: le ${n === 1 ? "falta en 1 documento" : `faltan en ${n} documentos`}.</span>
@@ -6860,20 +6895,40 @@ function botonFirmaPosterior(documentos) {
   return `<div class="firma-posterior">
     <span>Este envío salió sin su firma: le ${n === 1 ? "falta en 1 documento" : `faltan en ${n} documentos`}.</span>
     <button class="bt bt--chico" type="button" id="p-firmar-posterior">Firmar como prevencionista (${n})</button>
+    ${pidibles ? `<label class="pide-empresa" style="flex-basis:100%">
+      <input type="checkbox" id="p-pide-post" style="${ESTILO_CASILLA}">
+      <span><b style="font-weight:600">José Garrido también debe firmar</b>
+        <span class="sub" style="margin:0"> · le aparece en el Inicio del panel</span></span>
+    </label>` : ""}
   </div>`;
+}
+
+async function pedirFirmaEmpresa(documentos) {
+  const n = pidiblesEmpresa(documentos).length;
+  if (!confirm(`¿Pedir la firma de José Garrido en ${n === 1 ? "1 documento" : `${n} documentos`} de este envío?\n\n`
+    + "Le aparecen en el Inicio del panel, en «Documentos por firmar». Los que ya estaban firmados "
+    + "vuelven a «por firmar» hasta que firme la empresa.")) return;
+  $("#p-pedir-emp").disabled = true;
+  const r = await pedir(`/documentos/prevencion/${DOCS.prev.envio}/firmar-prevencionista`,
+    { method: "POST", body: JSON.stringify({ confirmo_firma: true, pedir_empresa: true }) });
+  await pintarEnvio();
+  decir($("#m-envio"), `Listo: José Garrido tiene ${r.pedidos_empresa === 1 ? "1 documento" : `${r.pedidos_empresa} documentos`} para firmar.`, "ok");
 }
 
 async function firmarPosterior(documentos) {
   const n = firmablesPrev(documentos).length;
   const hoy = new Date().toLocaleDateString("es-CL");
+  const pide = Boolean($("#p-pide-post") && $("#p-pide-post").checked);
   if (!confirm(`¿Firmar como prevencionista ${n === 1 ? "1 documento" : `${n} documentos`} de este envío?\n\n`
     + `Su firma guardada queda con la fecha de hoy (${hoy}); la del trabajador mantiene la suya. `
-    + `Las copias que ya se descargaron no la traen: hay que bajarlas de nuevo.`)) return;
+    + `Las copias que ya se descargaron no la traen: hay que bajarlas de nuevo.`
+    + (pide ? "\n\nAdemás se le pide la firma a José Garrido: le aparecen en el Inicio del panel." : ""))) return;
   $("#p-firmar-posterior").disabled = true;
   const r = await pedir(`/documentos/prevencion/${DOCS.prev.envio}/firmar-prevencionista`,
-    { method: "POST", body: JSON.stringify({ confirmo_firma: true }) });
+    { method: "POST", body: JSON.stringify({ confirmo_firma: true, pedir_empresa: pide }) });
   await pintarEnvio();
-  decir($("#m-envio"), `Listo: firmó ${r.firmados === 1 ? "1 documento" : `${r.firmados} documentos`}.`, "ok");
+  decir($("#m-envio"), `Listo: firmó ${r.firmados === 1 ? "1 documento" : `${r.firmados} documentos`}`
+    + (r.pedidos_empresa ? ` y José Garrido tiene ${r.pedidos_empresa} para firmar.` : "."), "ok");
 }
 
 const selloDoc = d => d.estado === "firmado"

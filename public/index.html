@@ -5425,7 +5425,9 @@ async function pintarPorFirmar(mensaje) {
   caja.innerHTML = (mensaje ? `<p class="ini-vacio ini-vacio--ok">${esc(mensaje)}</p>` : "")
     + (lista.length ? `<ul class="ini-fac ini-firmar">${lista.map(d => {
       const deEmpresa = !d.trabajador;
-      const nombre = deEmpresa ? d.titulo : d.plantilla_nombre;
+      // El título dice qué es («Difusión Protocolo EPP — Juan Pérez»); el
+      // nombre de la plantilla dice quiénes firman, que acá sobra.
+      const nombre = deEmpresa ? d.titulo : String(d.titulo || d.plantilla_nombre).split(" — ")[0];
       const quien = deEmpresa ? "Documento de la empresa" : d.trabajador;
       const otras = d.faltan_otros.length ? `falta ${d.faltan_otros.map(rolFirma).join(" y ")}`
         : d.firmaron_otros.length ? `ya firmó ${d.firmaron_otros.map(rolFirma).join(" y ")}` : "";
