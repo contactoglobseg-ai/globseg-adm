@@ -4681,7 +4681,7 @@ const DOCS = {
     mand: { personas: null, instalacion: "", busca: "", sel: new Set() },
     /* La firma de la prevencionista: si la pone en este envío, y si está
        dibujando una nueva para guardar en su cuenta. */
-    firmoYo: false, dibujandoFirma: false,
+    firmoYo: false, dibujandoFirma: false, pideEmpresa: false,
     /* Documentos por trabajador (17-12-2026): los filtros, lo leído y qué
        personas tienen abierto su detalle. */
     pt: { instalacion: "", trabajador: "", soloPendientes: false, filas: null,
@@ -5471,8 +5471,8 @@ async function pintarPrevencion() {
 
       ${conEmpresaEnvio ? aviso("bien", "Lo firman el trabajador y la empresa. ",
         "El trabajador firma desde su teléfono, como siempre. La firma de la empresa sale a nombre "
-        + "del representante legal y se pone en Personas → Documentos → «Por firmar por la "
-        + "empresa». El documento queda firmado cuando están las dos, que van al pie de cada hoja.")
+        + "del representante legal y se pone en el Inicio del panel («Documentos por firmar») "
+        + "o en Personas → Documentos → «Por firmar por la empresa». El documento queda firmado cuando están las dos, que van al pie de cada hoja.")
         : ""}
       ${P.fuente === "nuevo" && tipo && tipo.base_legal
         ? `<p class="sub" style="padding:0 16px 12px">${esc(tipo.base_legal)}</p>` : ""}
@@ -5533,6 +5533,8 @@ async function pintarPrevencion() {
           <input id="p-nota" value="${esc(P.nota)}"
             placeholder="Por ejemplo: charla del 2 de noviembre en Puelche"></label>
       </div>
+
+      ${seccionPideEmpresa(P, conEmpresaEnvio)}
 
       ${seccionFirmaRelator(P, conEmpresaEnvio)}
 
@@ -5625,6 +5627,9 @@ async function pintarPrevencion() {
   $("#p-enviar").onclick = () => enviarPrevencion()
     .catch(e => decir($("#m-prev"), e.message, "error"));
   conectarFirmaRelator(P);
+  if ($("#p-pideempresa")) {
+    $("#p-pideempresa").onchange = e => { P.pideEmpresa = e.target.checked; };
+  }
   for (const b of document.querySelectorAll("[data-envio]")) {
     b.onclick = () => verEnvioPrevencion(b.dataset.envio)
       .catch(e => decir($("#m-prev"), e.message, "error"));
@@ -5759,6 +5764,9 @@ function filaPorTrabajador(x, abierto) {
         <td>${d.estado === "firmado"
           ? `<span class="sello e-cerrado">Firmado</span>${d.firmado_en
             ? ` <span class="sub" style="display:inline;margin:0">el ${esc(cuando(d.firmado_en))}</span>` : ""}`
+          : d.falta_otra_firma
+          ? `<span class="sello e-cerrado">Firmó</span> <span class="sub" style="display:inline;margin:0">el ${
+              esc(cuando(d.firmado_en))} · falta la firma de la empresa</span>`
           : '<span class="sello e-solicitar_oc">Pendiente de firma</span>'}</td>
         <td class="celda-acciones"><button class="bt bt--fino bt--chico" type="button"
           data-ptabrir="${d.id}">Abrir</button></td>
@@ -6464,10 +6472,17 @@ const selloEnvio = e => {
 
 /** Lo que pasó al mandar: cuántos salieron y, sobre todo, quién no. */
 function avisoResultado(r) {
+  if (r.solo_empresa) {
+    return aviso("bien", "Mandado a la empresa. ",
+      "Le aparece a José Garrido en el Inicio del panel, en «Documentos por firmar». "
+      + "Cuando lo firme, queda en «Lo mandado a firmar» para descargarlo con su firma.");
+  }
+  const conEmp = r.firma_empresa
+    ? " Además le aparece a José Garrido en el Inicio del panel para firmarlo por la empresa." : "";
   if (!r.omitidos || !r.omitidos.length) {
     return aviso("bien", "Mandado. ",
       `${r.enviados} ${r.enviados === 1 ? "persona lo tiene" : "personas lo tienen"} `
-      + "para firmar al entrar a marcar turno.");
+      + "para firmar al entrar a marcar turno." + conEmp);
   }
   return aviso("ojo", `Mandado a ${r.enviados}, pero quedaron fuera ${r.omitidos.length}. `,
     r.omitidos.map(o => `${o.nombre || "el id " + o.id} (${o.motivo})`).join("; ") + ".");
@@ -6552,6 +6567,34 @@ function seccionFirmaRelator(P, conEmpresa) {
           · guardada ${esc(cuando(f.actualizada_en))}</span></div>
       <button class="bt bt--fino bt--chico" type="button" id="p-fcambiar">Cambiar mi firma</button>
     </div>
+  </div>`;
+}
+
+/**
+ * «Pedir también la firma de la empresa» (18-12-2026).
+ *
+ * Para la difusión del mapa de riesgos, la matriz IPER, el plan de emergencia
+ * y todo lo que lleve la firma del representante legal. Le aparece a José en
+ * el Inicio del panel (src/firmaempresa.js). Sin nadie marcado, el documento
+ * sale una sola vez, para la firma de la empresa: es el papel mismo, el que
+ * se aprueba antes de difundirlo.
+ *
+ * Contrato y anexo ya la llevan, así que ahí no se ofrece.
+ */
+function seccionPideEmpresa(P, conEmpresa) {
+  const fe = P.datos && P.datos.firma_empresa;
+  if (!fe || conEmpresa) return "";
+  if (!fe.lista) return `<div class="firma-caja">${aviso("ojo", "Firma de la empresa: ", fe.aviso || "")}</div>`;
+  const quien = fe.representante ? nombreLindo(fe.representante) : "el representante legal";
+  return `<div class="firma-caja">
+    <label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer">
+      <input type="checkbox" id="p-pideempresa"${P.pideEmpresa ? " checked" : ""}
+        style="${ESTILO_CASILLA};margin-top:3px">
+      <span><b style="font-weight:600">Pedir también la firma de la empresa</b><br>
+        <span class="sub" style="margin:0">Le aparece a ${esc(quien)} en el Inicio del panel para
+          firmarlo. Si no marca a nadie arriba, sale una sola copia, solo para la firma de la
+          empresa (por ejemplo, el mapa de riesgos antes de difundirlo).</span></span>
+    </label>
   </div>`;
 }
 
@@ -6646,7 +6689,11 @@ async function enviarPrevencion() {
   if (!P.fuente) throw new Error("Elija qué documento se manda.");
   if (!guardado && !P.tipo) throw new Error("Elija qué documento de prevención es.");
   if (!guardado && !P.archivo) throw new Error("Falta el archivo en PDF.");
-  if (!P.marcados.size) throw new Error("Marque a quiénes se lo manda.");
+  const fe = P.datos && P.datos.firma_empresa;
+  const pideEmpresa = Boolean(P.pideEmpresa && fe && fe.lista && $("#p-pideempresa"));
+  if (!P.marcados.size && !pideEmpresa) throw new Error("Marque a quiénes se lo manda.");
+  if (!P.marcados.size && pideEmpresa && !confirm("No marcó a ningún trabajador.\n\n"
+    + "El documento sale una sola vez, solo para la firma de la empresa. ¿Lo mando así?")) return;
 
   // Su firma va solo si ella la marcó **y** lo confirma acá, con el número de
   // documentos a la vista. La casilla sola no firma nada.
@@ -6680,6 +6727,7 @@ async function enviarPrevencion() {
       nota: P.nota,
       firma_prevencionista: firma,
       confirmo_firma: firma,
+      firma_empresa: pideEmpresa,
     }));
     // Sin `content-type` a mano: lo pone el navegador con el límite entre
     // partes que él mismo inventa, y escribirlo lo rompe.
@@ -6695,6 +6743,7 @@ async function enviarPrevencion() {
     if (!guardado) P.fuente = "";
     P.marcados.clear();
     P.firmoYo = false;           // la próxima vez se vuelve a decidir
+    P.pideEmpresa = false;
     P.datos = null;              // para que la lista de envíos traiga el nuevo
     P.envio = cuerpo.envio_id;
     decir($("#m-prev"), "");
@@ -6744,7 +6793,8 @@ async function pintarEnvio() {
         ${documentos.map(d => `<tr>
           <td>${casillaSel("d", d.id, DOCS.prev.selDocs.has(d.id), d.estado !== "firmado",
             d.estado === "anulado" ? "Anulado" : "Todavía no lo firma")}</td>
-          <td>${esc(d.trabajador || "—")}</td>
+          <td>${d.trabajador_id ? esc(d.trabajador || "—")
+            : "<i>Copia de la empresa</i>"}</td>
           <td class="nowrap">${esc(rutLindoSeguro(d.trabajador_rut))}</td>
           <td class="nowrap">${esc(d.numero)}</td>
           <td>${selloDoc(d)}${d.firma_prevencionista

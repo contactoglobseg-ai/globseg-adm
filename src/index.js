@@ -37,6 +37,7 @@ import * as maestros from './maestros.js';
 import * as notasVenta from './notas.js';
 import * as contab from './contabilidad.js';
 import * as vac from './vacaciones.js';
+import * as firmaEmp from './firmaempresa.js';
 import { redireccionHttps, cabecerasSeguridad, conCabeceras, soloHttps }
   from './seguridad.js';
 import { ipDe, huellaDe, revisarLimite, limpiarHuellas, MENSAJES as MENSAJES_LIMITE,
@@ -417,6 +418,33 @@ async function api(request, env, url, usuario) {
   // Pedidos entre cuentas de la oficina (src/tareas.js). Los abre cualquier
   // cuenta con algún módulo; adentro, cada tarea la ven solo quien la pidió y
   // a quien se la pidieron.
+  // «Documentos por firmar» del Inicio (src/firmaempresa.js). No pide permiso
+  // de módulo: lo que decide es estar en FIRMA_EMPRESA_USUARIOS, porque firmar
+  // por la empresa es del representante legal y no de un área. A cualquier
+  // otra cuenta se le contesta `visible: false` y no ve nada.
+  if (ruta === '/firma-empresa' || ruta.startsWith('/firma-empresa/')) {
+    const yo = usuario.usuario;
+    if (ruta === '/firma-empresa' && metodo === 'GET') {
+      return json(await firmaEmp.resumen(env, yo));
+    }
+    if (!firmaEmp.puedeFirmar(env, yo)) return error('Esta cuenta no firma por la empresa', 403);
+    if (ruta === '/firma-empresa/mi-firma' && metodo === 'PUT') {
+      const r = await firmaEmp.guardarFirma(env, yo, cuerpo);
+      return r.error ? error(r.error, r.status) : json(r);
+    }
+    if (ruta === '/firma-empresa/firmar' && metodo === 'POST') {
+      const r = await firmaEmp.firmar(env, request, yo, cuerpo);
+      return r.error ? error(r.error, r.status) : json(r);
+    }
+    const mArch = ruta.match(/^\/firma-empresa\/(\d+)\/archivo$/);
+    if (mArch && metodo === 'GET') {
+      const fila = await firmaEmp.filaArchivo(env, yo, Number(mArch[1]));
+      if (!fila) return error('Ese documento no está esperando su firma', 404);
+      return responderPdfDocumento(env, fila);
+    }
+    return error('Ruta no encontrada', 404);
+  }
+
   if (ruta === '/tareas' || ruta.startsWith('/tareas/')) {
     if (!usuario.permisos?.length) return error('Sin acceso a este módulo', 403);
     const yo = usuario.usuario;
@@ -1873,6 +1901,14 @@ async function api(request, env, url, usuario) {
           // La opción de firmar como prevencionista: solo la ve quien está en
           // FIRMA_PREVENCION_USUARIOS. Al resto no le llega ni la casilla.
           firma_prevencion: await prev.estadoFirmaRelator(env, usuario.usuario),
+          // «Pedir también la firma de la empresa»: si se puede, y a nombre de
+          // quién sale, para decirlo en la casilla (18-12-2026).
+          firma_empresa: {
+            lista: await prev.firmaEmpresaLista(env),
+            aviso: prev.avisoFirmaEmpresa(),
+            representante: (await primero(env,
+              'datos_empresa?select=valor&codigo=eq.representante'))?.valor || null,
+          },
         });
       }
 

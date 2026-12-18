@@ -88,6 +88,51 @@ export const llevaEmpresa = (codigo) => TIPOS_CON_EMPRESA.includes(codigo);
  *    desde dónde y el hash del PDF, en la misma tabla que las demás firmas.
  */
 export const PLANTILLA_RELATOR = 'prevencion_archivo_relator';
+
+/**
+ * La firma de la empresa en un documento de prevención.
+ *
+ * La pidió la gerencia el 18-12-2026: la difusión del mapa de riesgos, la
+ * matriz IPER o el plan de emergencia llevan también la firma de José Garrido,
+ * el representante legal. Al mandar, la prevencionista marca «Pedir también
+ * la firma de la empresa» y a José le aparece en el Inicio del panel, en
+ * «Documentos por firmar» (src/firmaempresa.js).
+ *
+ * Dos formas:
+ *  - **Con trabajadores marcados**: cada copia lleva la firma del guardia, la
+ *    de la empresa y, si ella firma, la de la prevencionista.
+ *  - **Sin nadie marcado**: el documento de la empresa misma —el mapa de
+ *    riesgos que se aprueba antes de difundirlo—. Sale una sola copia, sin
+ *    trabajador, que firman la empresa y, si ella quiere, la prevencionista.
+ *
+ * Son cuatro plantillas iguales a `prevencion_archivo` que solo cambian en
+ * quiénes firman; «firmado» llega cuando están todas, sin código nuevo.
+ */
+export const MIGRACION_FIRMA_EMPRESA = '20261218150000_firma_empresa_prevencion.sql';
+const PLANTILLAS_CON_EMPRESA = {
+  //  [con prevencionista][con trabajador]
+  'no-si': 'prevencion_archivo_empresa',
+  'si-si': 'prevencion_archivo_relator_empresa',
+  'no-no': 'prevencion_archivo_solo_empresa',
+  'si-no': 'prevencion_archivo_relator_solo_empresa',
+};
+const plantillaConEmpresa = (relator, conTrabajador) =>
+  PLANTILLAS_CON_EMPRESA[`${relator ? 'si' : 'no'}-${conTrabajador ? 'si' : 'no'}`];
+
+export async function firmaEmpresaLista(env) {
+  try {
+    const filas = await buscar(env, 'plantillas_documento?select=codigo'
+      + `&codigo=in.(${Object.values(PLANTILLAS_CON_EMPRESA).join(',')})`);
+    return filas.length === Object.keys(PLANTILLAS_CON_EMPRESA).length;
+  } catch {
+    return false;
+  }
+}
+
+export const avisoFirmaEmpresa = () =>
+  'Falta aplicar la migración ' + MIGRACION_FIRMA_EMPRESA + ' en el SQL Editor de Supabase '
+  + 'para pedir la firma de la empresa en documentos de prevención. Mandar a firmar sin ella '
+  + 'sigue andando. Ver COMO-APLICAR-MIGRACIONES.md.';
 export const MIGRACION_RELATOR = '20261214140000_firma_prevencionista.sql';
 export const ROL_RELATOR = 'prevencionista';
 
@@ -272,9 +317,19 @@ export async function enviar(env, quien, { bytes, nombre }, datos, contexto = {}
   const pedidos = Array.isArray(datos?.trabajadores)
     ? [...new Set(datos.trabajadores.map((n) => Number(n)).filter(Number.isInteger))]
     : [];
-  if (!pedidos.length) return { error: 'No marcó a nadie', status: 400 };
+  // La firma de la empresa en un documento de prevención. Contrato y anexo ya
+  // la llevan por su cuenta, así que ahí la casilla no aplica.
+  const pideEmpresa = datos?.firma_empresa === true && !llevaEmpresa(tipo.codigo);
+  // Sin nadie marcado y con la firma de la empresa pedida: es el documento de
+  // la empresa misma (el mapa de riesgos que José aprueba). Sin la firma de la
+  // empresa, no marcar a nadie sigue siendo un error.
+  const soloEmpresa = pideEmpresa && !pedidos.length;
+  if (!pedidos.length && !soloEmpresa) return { error: 'No marcó a nadie', status: 400 };
+  if (pideEmpresa && !(await firmaEmpresaLista(env))) {
+    return { error: avisoFirmaEmpresa(), status: 503 };
+  }
 
-  const gente = await buscar(env,
+  const gente = soloEmpresa ? [] : await buscar(env,
     `trabajadores?select=id,nombre,rut,activo&id=in.(${pedidos.join(',')})`);
   const activos = gente.filter((t) => t.activo !== false);
   // Quién quedó fuera se dice con nombre, no se cuenta. Una persona que
@@ -286,7 +341,7 @@ export async function enviar(env, quien, { bytes, nombre }, datos, contexto = {}
     ...gente.filter((t) => t.activo === false)
             .map((t) => ({ id: t.id, nombre: t.nombre, motivo: 'está de baja' })),
   ];
-  if (!activos.length) {
+  if (!activos.length && !soloEmpresa) {
     return { error: 'Ninguna de las personas marcadas puede recibir el documento', status: 409,
              omitidos };
   }
@@ -366,12 +421,17 @@ export async function enviar(env, quien, { bytes, nombre }, datos, contexto = {}
     if (cuenta && cuenta.nombre) instructor = cuenta.nombre;
   } catch { /* el envío no se cae por el nombre del instructor */ }
 
-  const numeros = await siguientesNumeros(env, activos.length);
-  const filas = activos.map((t, i) => ({
+  // Para quién sale cada copia. `null` es la copia de la empresa, sin
+  // trabajador: una sola.
+  const para = soloEmpresa ? [null] : activos;
+  const numeros = await siguientesNumeros(env, para.length);
+  const filas = para.map((t, i) => ({
     numero: numeros[i],
-    plantilla: conEmpresa ? PLANTILLA_EMPRESA : conRelator ? PLANTILLA_RELATOR : PLANTILLA,
-    titulo: `${tipo.nombre} — ${t.nombre}`,
-    trabajador_id: t.id,
+    plantilla: conEmpresa ? PLANTILLA_EMPRESA
+      : pideEmpresa ? plantillaConEmpresa(conRelator, Boolean(t))
+      : conRelator ? PLANTILLA_RELATOR : PLANTILLA,
+    titulo: `${tipo.nombre} — ${t ? t.nombre : 'firma de la empresa'}`,
+    trabajador_id: t ? t.id : null,
     tipo_documento: tipo.codigo,
     envio_id: envio,
     firma_todas_hojas: true,
@@ -460,7 +520,9 @@ export async function enviar(env, quien, { bytes, nombre }, datos, contexto = {}
   }
 
   await anotar(env, quien, 'envio_prevencion', null, 'mandó a firmar un documento de prevención',
-    `${tipo.nombre} · ${activos.length} ${activos.length === 1 ? 'persona' : 'personas'}`
+    `${tipo.nombre} · ${soloEmpresa ? 'solo para la firma de la empresa'
+      : `${activos.length} ${activos.length === 1 ? 'persona' : 'personas'}`}`
+    + (pideEmpresa && !soloEmpresa ? ' · con firma de la empresa' : '')
     + ` · ${nombreArchivo}`
     + (firmaRelator ? ` · firmado por ${firmaRelator.nombre} como prevencionista` : '')
     + (omitidos.length ? ` · quedaron fuera: ${omitidos.map((o) => o.nombre || o.id).join(', ')}` : ''));
@@ -471,6 +533,8 @@ export async function enviar(env, quien, { bytes, nombre }, datos, contexto = {}
     tipo_nombre: tipo.nombre,
     enviados: creados.length,
     firmado_prevencionista: Boolean(firmaRelator),
+    firma_empresa: pideEmpresa,
+    solo_empresa: soloEmpresa,
     documentos: creados.map((d) => ({ id: d.id, numero: d.numero, titulo: d.titulo })),
     omitidos,
   };
@@ -526,7 +590,12 @@ export async function documentosPorTrabajador(env, { trabajador, instalacion } =
     + '&order=creado_en.desc,id.desc');
 
   // Cuándo firmó el trabajador cada uno. De a 150 ids por pasada.
-  const firmados = docs.filter((d) => d.estado === 'firmado').map((d) => d.id);
+  //
+  // Se pregunta por **todos**, no solo los «firmado»: desde el 18-12-2026 un
+  // documento puede llevar también la firma de la empresa, y uno que el
+  // guardia ya firmó sigue «por firmar» hasta que firma José. Para la pregunta
+  // de esta lista —qué firmó este guardia— eso cuenta como firmado por él.
+  const firmados = docs.map((d) => d.id);
   const cuando = new Map();
   for (let i = 0; i < firmados.length; i += 150) {
     const filas = await buscar(env, 'firmas_documento?select=documento_id,firmado_en'
@@ -546,12 +615,14 @@ export async function documentosPorTrabajador(env, { trabajador, instalacion } =
       documento: nombreTipo.get(d.tipo_documento) || d.titulo || d.tipo_documento || '—',
       archivo: d.archivo_nombre, enviado_en: d.creado_en,
       firmado_en: cuando.get(d.id) || null, en_ficha: Boolean(d.documento_id),
+      // Él ya firmó y falta otra firma (la de la empresa, normalmente).
+      falta_otra_firma: d.estado === 'por_firmar' && cuando.has(d.id),
     });
   }
 
   return personas.map((p) => {
     const documentos = dePersona.get(Number(p.id)) || [];
-    const firmadosP = documentos.filter((d) => d.estado === 'firmado').length;
+    const firmadosP = documentos.filter((d) => d.estado === 'firmado' || d.falta_otra_firma).length;
     return {
       id: p.id, nombre: p.nombre, rut: p.rut, cargo: p.cargo,
       instalacion: p.instalacion, instalacion_id: p.instalacion_id,
@@ -559,8 +630,8 @@ export async function documentosPorTrabajador(env, { trabajador, instalacion } =
       firmados: firmadosP,
       pendientes: documentos.length - firmadosP,
       // Los que faltan primero: es lo que se viene a buscar.
-      documentos: [...documentos.filter((d) => d.estado !== 'firmado'),
-                   ...documentos.filter((d) => d.estado === 'firmado')],
+      documentos: [...documentos.filter((d) => !(d.estado === 'firmado' || d.falta_otra_firma)),
+                   ...documentos.filter((d) => d.estado === 'firmado' || d.falta_otra_firma)],
     };
   });
 }

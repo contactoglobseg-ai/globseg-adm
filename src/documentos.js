@@ -862,8 +862,12 @@ export const listar = (env, { trabajador_id, estado } = {}) =>
  * PUEDE firmar: eso sigue igual que antes.
  */
 export async function porFirmarEmpresa(env) {
+  // `tiene_archivo`, `fuente` y `tipo_nombre` los usa el Inicio del panel
+  // (src/firmaempresa.js): el PDF se abre ahí mismo, y uno armado desde
+  // plantilla se lee en Personas, que es donde se dibuja.
   const docs = await buscar(env, 'v_documentos_generados?select=id,numero,plantilla_nombre,titulo,'
-    + 'trabajador,trabajador_rut,firmantes,creado_en,creado_por&estado=eq.por_firmar'
+    + 'trabajador,trabajador_rut,firmantes,creado_en,creado_por,tiene_archivo,fuente,'
+    + 'tipo_nombre,envio_id&estado=eq.por_firmar'
     + '&firmantes=ilike.*empleador*&order=creado_en.asc&limit=300');
   if (!docs.length) return [];
   const firmas = await buscar(env, `firmas_documento?select=documento_id,rol`

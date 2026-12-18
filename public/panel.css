@@ -698,6 +698,22 @@ body.hay-seleccion .recado{bottom:104px}
 .ini-mas:hover{text-decoration:underline}
 .ini-mas:focus-visible{outline:2px solid var(--acento);outline-offset:2px;border-radius:var(--r-xs)}
 
+/* «Documentos por firmar» en la portada (18-12-2026): solo para quien firma
+   por la empresa. Ocupa el ancho entero, arriba, porque es lo que se viene a
+   hacer cuando hay algo pendiente. */
+.ini-firmar{margin-bottom:16px}
+.ini-firmar .firma-guardada,.ini-firmar .fe-dibujar{margin-top:14px}
+.ini-firmar .firma-lienzo{max-width:560px}
+.fe-lista{list-style:none;margin:0;padding:0;max-height:360px;overflow:auto}
+.fe-lista li{display:flex;align-items:center;gap:12px;padding:10px 4px;border-bottom:1px solid var(--borde-suave)}
+.fe-fila{flex:1;display:flex;align-items:center;gap:12px;cursor:pointer;min-width:0}
+.fe-fila input{flex:none;width:18px;height:18px;accent-color:var(--acento)}
+.fe-fila__txt{min-width:0}
+.fe-fila__txt b{display:block;font-weight:600;font-size:.95rem;overflow-wrap:anywhere}
+.fe-fila__txt small{display:block;color:var(--texto-2);font-size:.82rem;margin-top:2px}
+.fe-lista .bt{flex:none;text-decoration:none}
+.fe-acciones{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
+
 .ini-seccion{margin:0 0 12px;font-size:.72rem;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--texto-3)}
 .ini-accesos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 .ini-acc{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:15px;padding:18px 18px;cursor:pointer;

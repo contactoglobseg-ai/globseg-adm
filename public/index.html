@@ -93,6 +93,7 @@ try {
 </div>
 
 <script src="apariencia.js"></script>
+<script src="firma.js"></script>
 <script src="comun.js"></script>
 <script>
 "use strict";
@@ -5312,6 +5313,7 @@ const ICONO_INICIO = {
   contabilidad: '<rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/>',
   personas: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9.5" r="2.4"/><path d="M15.8 14.2c2.4-.3 4.3 1.2 4.7 4"/>',
   flecha: '<path d="M7 17 17 7M9 7h8v8"/>',
+  firma: '<path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/>',
 };
 const icono = (k, clase = "") =>
   `<svg class="${clase}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONO_INICIO[k]}</svg>`;
@@ -5394,6 +5396,165 @@ async function pintarPorFacturar() {
   for (const b of caja.querySelectorAll("[data-ir]")) b.onclick = () => ir(b.dataset.ir);
 }
 
+/* ============================================ documentos por firmar
+
+   Lo que espera la firma de la empresa, en la portada (18-12-2026, pedido de
+   gerencia). José Garrido —el representante legal— no entra a Personas, y
+   ahí era donde estaba «Por firmar por la empresa». Acá le sale apenas entra:
+   contratos, anexos y los documentos de prevención en que la prevencionista
+   pidió su firma (el mapa de riesgos, la matriz IPER, el plan de emergencia).
+
+   Igual que la firma de la prevencionista: el trazo se dibuja una vez y queda
+   en su cuenta, pero nunca se pone solo. Él marca cuáles firma y lo confirma.
+   Solo lo ven las cuentas de FIRMA_EMPRESA_USUARIOS; a las demás el servidor
+   les contesta `visible: false` y la sección no se dibuja.
+   Las reglas las hace cumplir el servidor (src/firmaempresa.js). */
+
+const FE = { datos: null, marcados: new Set(), dibujando: false };
+
+const feDias = iso => Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86400000));
+const feRol = r => ({ trabajador: "el trabajador", prevencionista: "la prevencionista",
+                      arrendador: "el arrendador" }[r] || r);
+
+function feFila(d) {
+  const quien = d.trabajador ? esc(d.trabajador) : "<i>Documento de la empresa</i>";
+  const otros = d.faltan_otros && d.faltan_otros.length
+    ? `falta ${esc(d.faltan_otros.map(feRol).join(" y "))}`
+    : d.firmaron_otros && d.firmaron_otros.length
+      ? `ya firmó ${esc(d.firmaron_otros.map(feRol).join(" y "))}` : "";
+  const dias = feDias(d.creado_en);
+  const ver = d.tiene_archivo
+    ? `<a class="bt bt--fino bt--chico" href="/api/firma-empresa/${d.id}/archivo" target="_blank" rel="noopener">Ver PDF</a>`
+    : `<a class="bt bt--fino bt--chico" href="/rrhh" title="Se lee en Personas → Documentos">Leer en Personas</a>`;
+  return `<li>
+    <label class="fe-fila">
+      <input type="checkbox" class="fe-marca" value="${d.id}"${FE.marcados.has(d.id) ? " checked" : ""}>
+      <span class="fe-fila__txt"><b>${esc(d.tipo_nombre || d.plantilla_nombre || d.titulo || "Documento")}</b>
+        <small>N° ${esc(d.numero)} · ${quien}${otros ? ` · ${otros}` : ""} · ${dias
+          ? `hace ${dias} día${dias === 1 ? "" : "s"}` : "de hoy"}</small></span>
+    </label>
+    ${ver}
+  </li>`;
+}
+
+function feBloqueFirma(r) {
+  if (!r.lista) {
+    return aviso("ojo", "Falta un paso en Supabase. ",
+      "Para guardar su firma hay que aplicar la migración 20261214140000_firma_prevencionista.sql.");
+  }
+  if (!r.firma || FE.dibujando) {
+    return `<div class="fe-dibujar">
+      <p class="ini-vacio" style="margin:0 0 8px"><b>${r.firma ? "Cambiar mi firma" : "Primero, su firma"}.</b>
+        Se dibuja una vez y queda guardada en su cuenta. No se pone sola: cada vez usted elige
+        qué documentos firma y lo confirma.</p>
+      <canvas class="firma-lienzo" id="fe-lienzo"></canvas>
+      <div class="firma-pie">
+        <button class="bt" type="button" id="fe-guardar">Guardar mi firma</button>
+        <button class="bt bt--fino" type="button" id="fe-limpiar">Borrar y dibujar de nuevo</button>
+        ${r.firma ? '<button class="bt bt--fino" type="button" id="fe-cancelar">Cancelar</button>' : ""}
+      </div>
+    </div>`;
+  }
+  return `<div class="firma-guardada">
+    <img src="${esc(r.firma.imagen)}" alt="Su firma guardada">
+    <div><b>${esc(r.representante && r.representante.nombre || estado.usuario.nombre)}</b><br>
+      <span class="sub">Representante legal · firma guardada</span></div>
+    <button class="bt bt--fino bt--chico" type="button" id="fe-cambiar">Cambiar mi firma</button>
+  </div>`;
+}
+
+async function pintarFirmaEmpresaInicio() {
+  const caja = $("#ini-firmar");
+  if (!caja) return;
+  const r = await pedir("/firma-empresa");
+  if (!document.body.contains(caja) || estado.vista !== "inicio" || !r.visible) return;
+  FE.datos = r;
+  const docs = r.documentos || [];
+  const ids = new Set(docs.map(d => d.id));
+  for (const id of [...FE.marcados]) if (!ids.has(id)) FE.marcados.delete(id);
+  const puedeFirmar = r.lista && r.firma && !FE.dibujando;
+
+  caja.innerHTML = `<section class="ini-caja ini-firmar">
+    <div class="ini-caja__tit">
+      <span class="ini-acc__ico ini-tono--rojo">${icono("firma")}</span>
+      <span><b>Documentos por firmar</b><small>${docs.length
+        ? `${docs.length} ${docs.length === 1 ? "documento espera" : "documentos esperan"} la firma de la empresa`
+        : "Nada esperando la firma de la empresa"}</small></span>
+    </div>
+    ${docs.length ? `<ul class="fe-lista">${docs.map(feFila).join("")}</ul>`
+      : `<p class="ini-vacio ini-vacio--ok">Todo firmado. Cuando haya un contrato, un anexo o un documento
+          de prevención que lleve su firma, aparecerá aquí.</p>`}
+    ${docs.length || !r.firma ? feBloqueFirma(r) : ""}
+    ${docs.length ? `<div class="fe-acciones">
+      <button class="bt bt--fino bt--chico" type="button" id="fe-todos">${
+        FE.marcados.size === docs.length ? "Desmarcar todos" : "Marcar todos"}</button>
+      <button class="bt" type="button" id="fe-firmar"${puedeFirmar && FE.marcados.size ? "" : " disabled"}>
+        Firmar ${FE.marcados.size ? `${FE.marcados.size} ${FE.marcados.size === 1 ? "documento" : "documentos"}` : "seleccionados"}</button>
+      <span class="mensaje" id="m-fe"></span>
+    </div>` : `<span class="mensaje" id="m-fe"></span>`}
+  </section>`;
+
+  const boton = () => {
+    const b = $("#fe-firmar");
+    if (!b) return;
+    const n = FE.marcados.size;
+    b.disabled = !(puedeFirmar && n);
+    b.textContent = `Firmar ${n ? `${n} ${n === 1 ? "documento" : "documentos"}` : "seleccionados"}`;
+    $("#fe-todos").textContent = n === docs.length ? "Desmarcar todos" : "Marcar todos";
+  };
+  for (const c of caja.querySelectorAll(".fe-marca")) {
+    c.onchange = () => { const id = Number(c.value); c.checked ? FE.marcados.add(id) : FE.marcados.delete(id); boton(); };
+  }
+  if ($("#fe-todos")) $("#fe-todos").onclick = () => {
+    const todos = FE.marcados.size !== docs.length;
+    FE.marcados = new Set(todos ? docs.map(d => d.id) : []);
+    for (const c of caja.querySelectorAll(".fe-marca")) c.checked = todos;
+    boton();
+  };
+  if ($("#fe-cambiar")) $("#fe-cambiar").onclick = () => { FE.dibujando = true; pintarFirmaEmpresaInicio(); };
+  if ($("#fe-firmar")) $("#fe-firmar").onclick = () => firmarComoEmpresaInicio(docs)
+    .catch(e => { decir($("#m-fe"), e.message, "error"); boton(); });
+
+  if (!$("#fe-lienzo")) return;
+  const lienzo = Firma.conectar($("#fe-lienzo"));
+  $("#fe-limpiar").onclick = () => lienzo.limpiar();
+  if ($("#fe-cancelar")) $("#fe-cancelar").onclick = () => { FE.dibujando = false; pintarFirmaEmpresaInicio(); };
+  $("#fe-guardar").onclick = async () => {
+    try {
+      if (lienzo.vacio()) throw new Error("Falta dibujar la firma en el recuadro.");
+      $("#fe-guardar").disabled = true;
+      await pedir("/firma-empresa/mi-firma", { method: "PUT", body: JSON.stringify({ imagen: lienzo.png() }) });
+      FE.dibujando = false;
+      await pintarFirmaEmpresaInicio();
+      decir($("#m-fe"), "Firma guardada. Ya puede firmar los documentos marcados.", "ok");
+    } catch (e) {
+      if ($("#fe-guardar")) $("#fe-guardar").disabled = false;
+      decir($("#m-fe"), e.message, "error");
+    }
+  };
+}
+
+async function firmarComoEmpresaInicio(docs) {
+  const elegidos = docs.filter(d => FE.marcados.has(d.id));
+  if (!elegidos.length) return;
+  const n = elegidos.length;
+  const nombre = (FE.datos.representante && FE.datos.representante.nombre) || "el representante legal";
+  if (!confirm(`¿Firmar ${n === 1 ? "este documento" : `estos ${n} documentos`} por la empresa?\n\n`
+    + elegidos.map(d => `· N° ${d.numero} — ${d.tipo_nombre || d.plantilla_nombre}${d.trabajador ? ` (${d.trabajador})` : ""}`).join("\n")
+    + `\n\nVa su firma guardada, a nombre de ${nombre}. Al confirmar declara que los leyó. `
+    + "Queda registrado con su cuenta, la hora y el documento.")) return;
+  $("#fe-firmar").disabled = true;
+  decir($("#m-fe"), "Firmando…");
+  const r = await pedir("/firma-empresa/firmar", { method: "POST",
+    body: JSON.stringify({ ids: elegidos.map(d => d.id), confirmo_firma: true }) });
+  FE.marcados.clear();
+  await pintarFirmaEmpresaInicio();
+  const ok = r.firmados.length;
+  decir($("#m-fe"), `Listo: firmó ${ok === 1 ? "1 documento" : `${ok} documentos`}.`
+    + (r.fallidos.length ? ` No se pudo con ${r.fallidos.map(f => f.numero || f.id).join(", ")}: `
+      + r.fallidos.map(f => f.error).join("; ") + "." : ""), r.fallidos.length ? "error" : "ok");
+}
+
 async function pintarInicio() {
   const u = estado.usuario;
   const verCal = abreVista("calendario");
@@ -5420,6 +5581,8 @@ async function pintarInicio() {
         <span><b>${esc(u.nombre)}</b><small>${esc(rotuloRol(u.rol))} · ${esc(u.usuario)}</small></span>
       </div>
     </header>
+
+    <div id="ini-firmar"></div>
 
     <div class="ini-rejilla">
       <section class="ini-caja ini-cal">
@@ -5458,6 +5621,10 @@ async function pintarInicio() {
   for (const b of document.querySelectorAll(".inicio [data-ir]")) b.onclick = () => ir(b.dataset.ir);
 
   pintarMisTareasInicio().catch(() => {});
+  pintarFirmaEmpresaInicio().catch(e => {
+    const c = $("#ini-firmar");
+    if (c && FE.datos) c.innerHTML = `<p class="ini-vacio">No se pudo revisar lo por firmar: ${esc(e.message)}</p>`;
+  });
   if (abreVista("panel")) pintarPorFacturar().catch(e => {
     const c = $("#ini-fac-cuerpo");
     if (c) c.innerHTML = `<p class="ini-vacio">No se pudo revisar: ${esc(e.message)}</p>`;
