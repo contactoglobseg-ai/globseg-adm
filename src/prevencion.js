@@ -766,6 +766,10 @@ export const MIGRACION_CARPETA = '20261103120000_carpeta_prevencion.sql';
 export const CLASES = [
   { codigo: 'miper', nombre: 'Matriz de riesgos (MIPER)', vence: true,
     nota: 'Identificación de peligros y evaluación de riesgos. Se actualiza al menos una vez al año.' },
+  // Pedidos el 21-12-2026: el mapa de riesgos de cada instalación y el
+  // registro de su difusión, también para la firma de José Garrido.
+  { codigo: 'mapa_riesgos', nombre: 'Mapa de riesgos', vence: false, nota: null },
+  { codigo: 'difusion_mapa_riesgos', nombre: 'Difusión Mapa de riesgos', vence: false, nota: null },
   { codigo: 'programa', nombre: 'Programa anual de prevención', vence: true, nota: null },
   { codigo: 'riohs', nombre: 'Reglamento Interno (RIOHS) vigente', vence: false,
     nota: 'El reglamento mismo. La constancia de que cada trabajador lo recibió se manda a firmar aparte.' },
