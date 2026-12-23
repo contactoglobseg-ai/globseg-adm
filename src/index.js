@@ -1168,6 +1168,9 @@ async function api(request, env, url, usuario) {
       return error('Las liquidaciones piden el módulo de sueldos y pagos', 403);
     }
     if (!(await liq.tablaLista(env))) return json({ sin_migracion: true, error: liq.avisoMigracion() }, 503);
+    if (ruta === '/liquidaciones/pendiente' && metodo === 'GET') {
+      return json(await liq.pendiente(env, usuario.usuario));
+    }
     if (ruta === '/liquidaciones' && metodo === 'GET') {
       const hoy = new Date();
       const previo = new Date(Date.UTC(hoy.getUTCFullYear(), hoy.getUTCMonth() - 1, 1));
@@ -3347,6 +3350,12 @@ export default {
         console.log('alertas:', JSON.stringify(r).slice(0, 300));
       } catch (e) {
         console.error('alertas:', e.message);
+      }
+      // Recordatorio de subir las liquidaciones del mes anterior (23-12-2026).
+      try {
+        console.log('liquidaciones:', JSON.stringify(await liq.recordar(env)));
+      } catch (e) {
+        console.error('liquidaciones:', e.message);
       }
     })());
   },

@@ -5538,6 +5538,7 @@ async function pintarInicio() {
       </div>
     </header>
 
+    <a class="ini-liq" id="ini-liq" href="rrhh.html#liquidaciones" hidden></a>
     ${tienePermiso("documentos", "rrhh") ? `<section class="ini-caja ini-porfirmar" id="ini-firmar" hidden>
       <div class="ini-caja__tit">
         <span class="ini-acc__ico ini-tono--rojo">${icono("firmar")}</span>
@@ -5586,6 +5587,18 @@ async function pintarInicio() {
   // Solo se muestra cuando el servidor dice que a esta cuenta le toca: así la
   // caja no parpadea para quien no firma por la empresa.
   if ($("#ini-firmar")) pintarPorFirmar().catch(() => $("#ini-firmar")?.remove());
+  /* Recordatorio de liquidaciones (23-12-2026): solo a quien las sube, desde
+     el día 1 hasta que el mes anterior está cargado. */
+  if (tienePermiso("remuneraciones")) {
+    pedir("/liquidaciones/pendiente").then(r => {
+      const a = $("#ini-liq");
+      if (!a || !r.aplica || !r.falta) return;
+      a.innerHTML = `<b>Faltan las liquidaciones de ${esc(r.mes_nombre)}</b>
+        <span>Descárguelas del Sistema Contable y súbalas: los guardias las ven en asistencia.</span>
+        <span class="ini-liq__ir">Subirlas →</span>`;
+      a.hidden = false;
+    }).catch(() => {});
+  }
   if (abreVista("panel")) pintarPorFacturar().catch(e => {
     const c = $("#ini-fac-cuerpo");
     if (c) c.innerHTML = `<p class="ini-vacio">No se pudo revisar: ${esc(e.message)}</p>`;

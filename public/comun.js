@@ -740,7 +740,11 @@ async function arrancar() {
     // solo si la cuenta puede pedirla: una cuenta de solo RRHH no tiene acceso
     // a /catalogos, y pedirlo igual la dejaba sin entrar.
     if (typeof precargar === "function") await precargar(usuario);
-    ir(permitidas[0]);
+    // Un enlace puede pedir una sección: «rrhh.html#liquidaciones» llega
+    // directo ahí (el aviso de liquidaciones del Inicio). Si la cuenta no
+    // puede verla, entra a la primera que sí.
+    const pedida = decodeURIComponent((location.hash || "").slice(1));
+    ir(permitidas.includes(pedida) ? pedida : permitidas[0]);
   } catch (e) {
     $("#app").innerHTML = aviso("mal", "No se pudo entrar", e.message);
   }

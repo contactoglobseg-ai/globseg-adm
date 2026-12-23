@@ -127,6 +127,7 @@ export async function guardar(env, quien, { trabajadorId, periodo, bytes, liquid
   await anotar(env, quien, 'liquidacion', fila?.id ?? null,
     antes ? 'reemplazó una liquidación' : 'cargó una liquidación',
     `${t.nombre} · ${nombreMes(periodo)}${antes?.recibido_en ? ' · tenía la recepción firmada' : ''}`);
+  await cerrarTarea(env, quien, periodo.slice(0, 7));
   return { ok: true, id: fila?.id, reemplazo: Boolean(antes) };
 }
 
@@ -143,6 +144,67 @@ export async function quitar(env, quien, id) {
 export async function fila(env, id) {
   return primero(env, `liquidaciones?select=id,trabajador_id,periodo,archivo_ruta,visto_en,`
     + `trabajadores(nombre,rut)&id=eq.${id}`);
+}
+
+/* ------------------------------------------------------- el recordatorio */
+/*
+ * Pedido de Joaquín el 23-12-2026: que algo le recuerde subirlas a comienzo
+ * de cada mes. Son dos cosas, las dos solas:
+ *  · En su Inicio, un aviso «Faltan las liquidaciones de …» desde el día 1
+ *    hasta que las sube. No hay que marcar nada: se va cuando están.
+ *  · Una tarea en «Mis tareas», que crea la pasada diaria (el cron de las
+ *    8:00) si el mes anterior no está cargado, y que se cierra sola cuando
+ *    se suben.
+ */
+
+/** El mes anterior al de hoy en Chile, como «2026-11». */
+export function mesAnterior(ahora = new Date()) {
+  const [a, m] = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago', year: 'numeric', month: '2-digit' })
+    .format(ahora).split('-').map(Number);
+  const d = new Date(Date.UTC(a, m - 2, 1));
+  return d.toISOString().slice(0, 7);
+}
+const tituloTarea = (mes) => `Subir las liquidaciones de ${nombreMes(mes + '-01')}`;
+
+/** ¿Falta subir el mes anterior? Solo para quien las sube. */
+export async function pendiente(env, usuario) {
+  if (!puedeSubir(env, usuario)) return { aplica: false };
+  const mes = mesAnterior();
+  const una = await primero(env, `liquidaciones?select=id&periodo=eq.${mes}-01`);
+  return { aplica: true, mes, mes_nombre: nombreMes(mes + '-01'), falta: !una };
+}
+
+/** Cierra la tarea del mes, si hay una pendiente: las liquidaciones ya están. */
+async function cerrarTarea(env, usuario, mes) {
+  await actualizar(env, `tareas?para_usuario=eq.${encodeURIComponent(usuario)}`
+    + `&titulo=eq.${encodeURIComponent(tituloTarea(mes))}&estado=eq.pendiente`, {
+    estado: 'hecha', nota_cierre: 'Las liquidaciones ya están cargadas en adm.',
+    cerrada_por: usuario, cerrada_en: new Date().toISOString(),
+  }).catch(() => {});
+}
+
+/** La pasada diaria: crea la tarea si falta el mes, o la cierra si ya está. */
+export async function recordar(env) {
+  if (!(await tablaLista(env))) return { ok: false, motivo: 'sin migración' };
+  const mes = mesAnterior();
+  const quienes = String(env.LIQUIDACIONES_SUBEN || '').split(',').map((u) => u.trim()).filter(Boolean);
+  const hay = await primero(env, `liquidaciones?select=id&periodo=eq.${mes}-01`);
+  const hechas = [];
+  for (const u of quienes) {
+    if (hay) { await cerrarTarea(env, u, mes); continue; }
+    const ya = await primero(env, `tareas?select=id&para_usuario=eq.${encodeURIComponent(u)}`
+      + `&titulo=eq.${encodeURIComponent(tituloTarea(mes))}`);
+    if (ya) continue;
+    // Se la «pide» a sí mismo: es un recordatorio, y así no sale correo.
+    await insertar(env, 'tareas', {
+      titulo: tituloTarea(mes), para_usuario: u, pedida_por: u, prioridad: 'normal', estado: 'pendiente',
+      detalle: 'Descargue del Sistema Contable las liquidaciones del mes y súbalas en '
+        + 'Personas → Liquidaciones. Esta tarea se cierra sola cuando estén cargadas.',
+    });
+    await anotar(env, 'adm', 'tarea', null, 'recordó subir las liquidaciones', `${u} · ${nombreMes(mes + '-01')}`);
+    hechas.push(u);
+  }
+  return { ok: true, mes, ya_cargadas: Boolean(hay), tareas: hechas };
 }
 
 /* ----------------------------------------------------------- el guardia */
