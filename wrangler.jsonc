@@ -24,6 +24,9 @@
     "VISTA_PREVENCION_USUARIOS": "vislaj,sgarridob",
     // Quiénes aprueban las vacaciones que piden los guardias (src/vacaciones.js).
     "VACACIONES_APRUEBAN": "jgarridoh,jgarridob",
+    // Quién sube y quita las liquidaciones del ERP (src/liquidaciones.js).
+    // El resto con permiso de sueldos solo las ve.
+    "LIQUIDACIONES_SUBEN": "jgarridob",
     // Quiénes aprueban las órdenes de compra emitidas (src/compras.js).
     "OC_APRUEBAN": "jgarridoh,jgarridob",
     // Contabilidad (src/contabilidad.js): la empresa GLOBSEG SPA en el Sistema

@@ -890,7 +890,7 @@ async function pintarLiquidaciones(recado) {
     <td class="nowrap">${l.recibido_en ? `<span class="sello e-cerrado">Recibida ${esc(cuando(l.recibido_en))}</span>`
       : l.visto_en ? '<span class="sello e-en_curso">La vio</span>' : '<span class="sub">No la ha abierto</span>'}</td>
     <td class="nowrap"><a class="bt bt--fino bt--chico" href="/api/liquidaciones/${l.id}/archivo" target="_blank" rel="noopener">Ver</a>
-      <button class="bt bt--fino bt--chico" type="button" data-lq-quitar="${l.id}" data-nombre="${esc(l.nombre)}">Quitar</button></td>
+      ${D.puede_subir ? `<button class="bt bt--fino bt--chico" type="button" data-lq-quitar="${l.id}" data-nombre="${esc(l.nombre)}">Quitar</button>` : ""}</td>
   </tr>`;
   const recibidas = D.liquidaciones.filter(l => l.recibido_en).length;
 
@@ -901,11 +901,13 @@ async function pintarLiquidaciones(recado) {
     <div class="rejilla">
       <label class="campo"><span>Mes</span>
         <select id="lq-mes">${meses.map(m => `<option value="${m}"${m === D.periodo ? " selected" : ""}>${esc(mesLindo(m))}</option>`).join("")}</select></label>
-      <label class="campo" style="grid-column:span 2"><span>Subir las liquidaciones del Sistema Contable</span>
+      ${D.puede_subir ? `<label class="campo" style="grid-column:span 2"><span>Subir las liquidaciones del Sistema Contable</span>
         <span class="bt bt--fino" style="align-self:flex-start">${LQ.subiendo ? "Leyendo el PDF…" : "Elegir el PDF del ERP…"}</span>
-        <input type="file" id="lq-archivo" accept="application/pdf,.pdf" multiple hidden></label>
+        <input type="file" id="lq-archivo" accept="application/pdf,.pdf" multiple hidden></label>` : ""}
     </div>
-    <p class="sub" style="padding:0 16px 12px">Descargue del ERP las liquidaciones del mes, todas juntas en un PDF o una por archivo,
+    ${D.puede_subir ? "" : `<p class="sub" style="padding:0 16px 12px">Las liquidaciones las sube Joaquín Garrido.
+      Desde aquí puede verlas y revisar quién firmó la recepción.</p>`}
+    <p class="sub" style="padding:0 16px 12px${D.puede_subir ? "" : ";display:none"}">Descargue del ERP las liquidaciones del mes, todas juntas en un PDF o una por archivo,
       y súbalas tal cual. adm reconoce a cada trabajador por su RUT y le muestra el resumen antes de guardar.
       Si vuelve a subir un mes, la nueva reemplaza a la anterior.</p>
     ${D.liquidaciones.length ? `<p class="sub" style="padding:0 16px">${D.liquidaciones.length} cargadas en ${esc(mesLindo(D.periodo))}
@@ -920,7 +922,7 @@ async function pintarLiquidaciones(recado) {
   </section>`;
 
   $("#lq-mes").onchange = e => { LQ.mes = e.target.value; LQ.analisis = null; pintarLiquidaciones(); };
-  $("#lq-archivo").onchange = async e => {
+  if ($("#lq-archivo")) $("#lq-archivo").onchange = async e => {
     const archivos = [...e.target.files];
     if (!archivos.length) return;
     LQ.subiendo = true; pintarLiquidaciones();

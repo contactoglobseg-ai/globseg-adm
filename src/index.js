@@ -1174,9 +1174,12 @@ async function api(request, env, url, usuario) {
       const porOmision = previo.toISOString().slice(0, 7);
       const periodo = liq.mesValido(url.searchParams.get('mes') || porOmision);
       if (!periodo) return error('Mes no válido', 400);
-      return json(await liq.delMes(env, periodo));
+      return json({ ...(await liq.delMes(env, periodo)), puede_subir: liq.puedeSubir(env, usuario.usuario) });
     }
+    const soloQuienSube = () => error('Las liquidaciones las sube Joaquín Garrido. '
+      + 'Su cuenta puede verlas, pero no subirlas ni quitarlas.', 403);
     if (ruta === '/liquidaciones/archivo' && metodo === 'POST') {
+      if (!liq.puedeSubir(env, usuario.usuario)) return soloQuienSube();
       const periodo = liq.mesValido(url.searchParams.get('mes'));
       const trabajadorId = Number(url.searchParams.get('trabajador'));
       if (!periodo || !trabajadorId) return error('Falta el mes o el trabajador', 400);
@@ -1199,6 +1202,7 @@ async function api(request, env, url, usuario) {
         archivo_nombre: `Liquidacion ${f.periodo.slice(0, 7)} - ${f.trabajadores?.nombre || ''}.pdf` });
     }
     if (mL && !mL[2] && metodo === 'DELETE') {
+      if (!liq.puedeSubir(env, usuario.usuario)) return soloQuienSube();
       const r = await liq.quitar(env, usuario.usuario, Number(mL[1]));
       if (r.error) return error(r.error, r.status);
       return json(r);

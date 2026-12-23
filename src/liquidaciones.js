@@ -29,6 +29,13 @@ import { revisarImagen } from './documentos.js';
 import { ipDe, huellaDe } from './limite.js';
 
 export const MIGRACION = '20261223170000_liquidaciones.sql';
+
+/** Quién sube y quita (LIQUIDACIONES_SUBEN en wrangler.jsonc): Joaquín, desde
+ *  el 23-12-2026. Los demás con permiso de sueldos solo miran. */
+export const puedeSubir = (env, usuario) =>
+  String(env.LIQUIDACIONES_SUBEN || '').split(',')
+    .map((u) => u.trim().toLowerCase()).filter(Boolean)
+    .includes(String(usuario || '').toLowerCase());
 export const avisoMigracion = () =>
   `Falta aplicar la migración ${MIGRACION} en Supabase para usar las liquidaciones.`;
 
