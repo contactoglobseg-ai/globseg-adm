@@ -264,5 +264,5 @@ window.VisorPdf = (function () {
     return 0;
   }
 
-  return { dibujar, dibujarArchivo, PROPORCION, ANCHO_POR_OMISION, ALTO_TEXTO, proporcionDe, ROTULOS };
+  return { dibujar, dibujarArchivo, cargar, PROPORCION, ANCHO_POR_OMISION, ALTO_TEXTO, proporcionDe, ROTULOS };
 })();

@@ -37,6 +37,7 @@ import * as maestros from './maestros.js';
 import * as notasVenta from './notas.js';
 import * as contab from './contabilidad.js';
 import * as vac from './vacaciones.js';
+import * as liq from './liquidaciones.js';
 import { redireccionHttps, cabecerasSeguridad, conCabeceras, soloHttps }
   from './seguridad.js';
 import { ipDe, huellaDe, revisarLimite, limpiarHuellas, MENSAJES as MENSAJES_LIMITE,
@@ -345,7 +346,8 @@ async function api(request, env, url, usuario) {
         || /^\/pagos\/estados\/\d+\/archivo$/.test(ruta)
         || /^\/documentos\/prevencion(\/carpeta|\/guardados)?$/.test(ruta)
         || /^\/tareas\/\d+\/archivo$/.test(ruta)
-        || /^\/compras\/\d+\/archivo$/.test(ruta));
+        || /^\/compras\/\d+\/archivo$/.test(ruta)
+        || ruta === '/liquidaciones/archivo');
 
   // PUT entra desde el 04-11-2026: la semana de la rotación se manda entera y
   // reemplaza lo que había, que es exactamente lo que significa PUT. Era la
@@ -1157,6 +1159,53 @@ async function api(request, env, url, usuario) {
   // liquidaciones y la nómina de pago— **exige `rrhh`** aunque la cuenta haya
   // entrado por la otra puerta. Sin eso, quien arma la carpeta de cobro vería
   // de paso el sueldo y la cuenta bancaria de cada guardia.
+  // ------------------------------------------------------------ liquidaciones
+  //
+  // Las del ERP, que RRHH sube por mes y cada guardia ve en asistencia. Hay
+  // sueldo adentro: pide `remuneraciones`, no `rrhh`. Ver src/liquidaciones.js.
+  if (ruta === '/liquidaciones' || ruta.startsWith('/liquidaciones/')) {
+    if (!puede(usuario, 'remuneraciones')) {
+      return error('Las liquidaciones piden el módulo de sueldos y pagos', 403);
+    }
+    if (!(await liq.tablaLista(env))) return json({ sin_migracion: true, error: liq.avisoMigracion() }, 503);
+    if (ruta === '/liquidaciones' && metodo === 'GET') {
+      const hoy = new Date();
+      const previo = new Date(Date.UTC(hoy.getUTCFullYear(), hoy.getUTCMonth() - 1, 1));
+      const porOmision = previo.toISOString().slice(0, 7);
+      const periodo = liq.mesValido(url.searchParams.get('mes') || porOmision);
+      if (!periodo) return error('Mes no válido', 400);
+      return json(await liq.delMes(env, periodo));
+    }
+    if (ruta === '/liquidaciones/archivo' && metodo === 'POST') {
+      const periodo = liq.mesValido(url.searchParams.get('mes'));
+      const trabajadorId = Number(url.searchParams.get('trabajador'));
+      if (!periodo || !trabajadorId) return error('Falta el mes o el trabajador', 400);
+      const bytes = new Uint8Array(await request.arrayBuffer());
+      if (!bytes.length) return error('No llegó ningún archivo', 400);
+      if (bytes.length > arch.MAX_BYTES) return error('El archivo pesa demasiado', 413);
+      const r = await liq.guardar(env, usuario.usuario, {
+        trabajadorId, periodo, bytes,
+        liquido: Number(request.headers.get('x-liquido')),
+        paginas: Number(request.headers.get('x-paginas')),
+      });
+      if (r.error) return error(r.error, r.status);
+      return json(r, 201);
+    }
+    const mL = ruta.match(/^\/liquidaciones\/(\d+)(\/archivo)?$/);
+    if (mL && mL[2] && metodo === 'GET') {
+      const f = await liq.fila(env, Number(mL[1]));
+      if (!f) return error('Esa liquidación no está en el registro', 404);
+      return responderPdfDocumento(env, { archivo_ruta: f.archivo_ruta, archivo_tipo: 'application/pdf',
+        archivo_nombre: `Liquidacion ${f.periodo.slice(0, 7)} - ${f.trabajadores?.nombre || ''}.pdf` });
+    }
+    if (mL && !mL[2] && metodo === 'DELETE') {
+      const r = await liq.quitar(env, usuario.usuario, Number(mL[1]));
+      if (r.error) return error(r.error, r.status);
+      return json(r);
+    }
+    return error('Ruta no encontrada', 404);
+  }
+
   if (ruta === '/pagos' || ruta.startsWith('/pagos/')) {
     if (!puede(usuario, 'facturacion') && !puede(usuario, 'rrhh')) {
       return error('Sin acceso a este módulo', 403);
@@ -2771,6 +2820,31 @@ async function apiAsistencia(request, env, url) {
       const r = await vac.retirar(env, t, Number(mRet[1]));
       if (r.error) return error(r.error, r.status);
       return json(r);
+    }
+    return error('Ruta no encontrada', 404);
+  }
+
+  // ----------------------------------------------------- mis liquidaciones
+  //
+  // Solo las suyas: cada ruta compara el dueño con la sesión, para que un id
+  // cambiado a mano no sirva para ver el sueldo de otro.
+  if (ruta === '/liquidaciones' || ruta.startsWith('/liquidaciones/')) {
+    if (!(await liq.tablaLista(env))) return json({ liquidaciones: [], sin_migracion: true });
+    if (ruta === '/liquidaciones' && metodo === 'GET') {
+      return json({ liquidaciones: await liq.deGuardia(env, trabajador.id) });
+    }
+    const mLq = ruta.match(/^\/liquidaciones\/(\d+)\/(archivo|recibir)$/);
+    if (mLq && mLq[2] === 'archivo' && metodo === 'GET') {
+      const f = await liq.fila(env, Number(mLq[1]));
+      if (!f || f.trabajador_id !== trabajador.id) return error('Esa liquidación no existe', 404);
+      await liq.marcarVista(env, f);
+      return responderPdfDocumento(env, { archivo_ruta: f.archivo_ruta, archivo_tipo: 'application/pdf',
+        archivo_nombre: `Liquidacion ${liq.nombreMes(f.periodo)}.pdf` });
+    }
+    if (mLq && mLq[2] === 'recibir' && metodo === 'POST') {
+      const r = await liq.recibir(env, request, trabajador, Number(mLq[1]), cuerpo);
+      if (r.error) return error(r.error, r.status);
+      return json(r, 201);
     }
     return error('Ruta no encontrada', 404);
   }

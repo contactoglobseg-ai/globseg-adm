@@ -209,6 +209,15 @@ input:focus,select:focus{outline:none;border-color:var(--acento);
 .vac-item .fila b{flex:1;font-size:.93rem}
 .vac-item p{margin:6px 0 0;font-size:.82rem;color:var(--texto-2)}
 .vac-item .bt{margin-top:8px}
+/* --------------------------------------------------------- liquidaciones */
+.liq-ico{margin-left:auto;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;
+  background:var(--verde-suave);color:var(--verde);font-weight:700;font-size:1.2rem}
+.liq-item{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;
+  border-bottom:1px solid var(--borde-suave);padding:13px 16px;color:var(--texto);font:inherit;cursor:pointer}
+.liq-item:last-child{border-bottom:0}
+.liq-item > span:first-child{flex:1}
+.liq-item b{display:block;font-size:.95rem}
+.liq-item span span{font-size:.8rem;color:var(--texto-2)}
 </style>
 </head>
 <body>
@@ -424,6 +433,9 @@ let relojTimer = null;
 let pendientes = [];
 /* El saldo de vacaciones, para el botón de la pantalla principal. */
 let vacaciones = null;
+/* Sus liquidaciones de sueldo (23-12-2026). Si no se pueden leer, el botón
+   no sale y lo demás sigue igual. */
+let liquidaciones = null;
 
 function pintar() {
   const e = estado;
@@ -491,6 +503,14 @@ function pintar() {
       <span class="vac-num">${esc(numDias(vacaciones.saldo.disponible))}</span>
     </button>` : ""}
 
+    ${liquidaciones && liquidaciones.length ? `
+    <button class="vac-boton" type="button" id="ver-liq">
+      <span><b>Mis liquidaciones</b><span>${liquidaciones.some(l => !l.recibido_en)
+        ? "Tiene " + (liquidaciones[0].recibido_en ? "liquidaciones" : "la de " + esc(liquidaciones[0].mes)) + " por revisar"
+        : "Ver mis liquidaciones de sueldo"}</span></span>
+      <span class="liq-ico" aria-hidden="true">$</span>
+    </button>` : ""}
+
     <p class="pie">Lo marcado queda guardado y no se puede borrar desde acá.<br>
       Si algo quedó mal, avísele a Joaquín.<br>
       <button class="bt bt--fino bt--chico" type="button" id="mi-clave"
@@ -504,7 +524,92 @@ function pintar() {
                        r.textContent = err.message; } });
   }
   if ($("#ver-vac")) $("#ver-vac").onclick = () => pintarVacaciones();
+  if ($("#ver-liq")) $("#ver-liq").onclick = () => pintarLiquidaciones();
   arrancarReloj();
+}
+
+// ---------------------------------------------------------- liquidaciones
+/**
+ * Mis liquidaciones de sueldo: las que imprimió el Sistema Contable, una por
+ * mes. Se lee la hoja entera y se firma la línea que trae impresa: «Declaro
+ * haber revisado y recibido…». Solo se ven las propias.
+ */
+const pesosCl = n => "$" + Math.round(Number(n) || 0).toLocaleString("es-CL");
+const mesTitulo = m => m.charAt(0).toUpperCase() + m.slice(1);
+
+async function pintarLiquidaciones(recado) {
+  clearInterval(relojTimer);
+  try { liquidaciones = (await pedir("/liquidaciones")).liquidaciones || []; } catch (e) {
+    $("#app").innerHTML = `<div class="caja"><p class="vacio">${esc(e.message)}</p></div>
+      <button class="volver" type="button" id="volver">← Volver</button>`;
+    $("#volver").onclick = () => pintar();
+    return;
+  }
+  $("#app").innerHTML = `
+    <div class="caja">
+      <div class="caja__tit">Mis liquidaciones de sueldo</div>
+      ${recado ? `<p class="recado ok" style="padding:0 16px">${esc(recado)}</p>` : ""}
+      ${liquidaciones.length ? liquidaciones.map(l => `
+        <button class="liq-item" type="button" data-liq="${l.id}">
+          <span><b>${esc(mesTitulo(l.mes))}</b>
+            <span>${l.liquido != null ? "Líquido " + esc(pesosCl(l.liquido)) + " · " : ""}${l.recibido_en
+              ? "Recibida el " + esc(new Date(l.recibido_en).toLocaleDateString("es-CL"))
+              : "Toque para revisarla y firmar que la recibió"}</span></span>
+          <span class="sello ${l.recibido_en ? "s-aprobada" : "s-solicitada"}">${l.recibido_en ? "Recibida" : "Por revisar"}</span>
+        </button>`).join("")
+      : `<p class="vacio">Todavía no hay liquidaciones cargadas.</p>`}
+    </div>
+    <p class="firmado" style="text-align:center">Solo usted ve sus liquidaciones.<br>
+      Si algo no calza, consúltelo con RR.HH.</p>
+    <button class="volver" type="button" id="volver">← Volver</button>`;
+  $("#volver").onclick = () => pintar();
+  document.querySelectorAll("[data-liq]").forEach(b => b.onclick = () =>
+    verLiquidacion(liquidaciones.find(l => String(l.id) === b.dataset.liq)));
+}
+
+function verLiquidacion(l) {
+  const url = `/api/asistencia/liquidaciones/${l.id}/archivo`;
+  $("#app").innerHTML = `
+    <div class="caja">
+      <div class="caja__tit">Liquidación de ${esc(l.mes)}</div>
+      <div style="padding:0 16px 14px"><div id="liq-visor"></div></div>
+      <p class="firmado" style="padding:0 16px 14px"><a href="${url}" download>Descargar el PDF</a></p>
+    </div>
+    ${l.recibido_en ? `<div class="caja"><p class="firmado" style="padding:12px 16px">
+      Usted firmó que la recibió el <b>${esc(new Date(l.recibido_en).toLocaleString("es-CL"))}</b>.</p></div>` : `
+    <div class="caja">
+      <div class="caja__tit">Firmar que la recibí</div>
+      <label class="leido">
+        <input type="checkbox" id="leido">
+        <span>Revisé mi liquidación de sueldo y la recibí.</span>
+      </label>
+      <div style="padding:0 16px 16px">
+        <canvas class="firma-lienzo" id="lienzo"></canvas>
+        <p class="firmado" style="padding:0 0 10px">Firme con el dedo dentro del recuadro.</p>
+        <button class="bt bt--fino bt--chico" type="button" id="borrar-firma">Borrar y firmar de nuevo</button>
+      </div>
+    </div>
+    <button class="marcar marcar--entrada" id="firmar">Firmar recepción
+      <small>Queda guardado con la fecha y la hora</small></button>
+    <p class="recado" id="recado-firma"></p>`}
+    <button class="volver" type="button" id="volver">← Volver</button>`;
+  $("#volver").onclick = () => pintarLiquidaciones();
+  VisorPdf.dibujar($("#liq-visor"), url).catch(() => {});
+  if (l.recibido_en) return;
+  const lienzo = Firma.conectar($("#lienzo"));
+  $("#borrar-firma").onclick = () => lienzo.limpiar();
+  $("#firmar").onclick = async () => {
+    const r = $("#recado-firma"), bt = $("#firmar");
+    const decirlo = (t, c) => { r.className = "recado" + (c ? " " + c : ""); r.textContent = t; };
+    if (!$("#leido").checked) return decirlo("Marque que revisó su liquidación.", "error");
+    if (lienzo.vacio()) return decirlo("Falta su firma en el recuadro.", "error");
+    bt.disabled = true; decirlo("Guardando su firma…");
+    try {
+      await pedir(`/liquidaciones/${l.id}/recibir`, { method: "POST",
+        body: JSON.stringify({ imagen: lienzo.png(), leido: true }) });
+      await pintarLiquidaciones(`Listo. Firmó la recepción de su liquidación de ${l.mes}.`);
+    } catch (e) { bt.disabled = false; decirlo(e.message, "error"); }
+  };
 }
 
 // ------------------------------------------------------------- vacaciones
@@ -717,6 +822,7 @@ async function cargarPendientes() {
   }
   // Lo mismo con las vacaciones: si no se pueden leer, el botón no sale.
   try { vacaciones = await pedir("/vacaciones"); } catch { vacaciones = null; }
+  try { liquidaciones = (await pedir("/liquidaciones")).liquidaciones || []; } catch { liquidaciones = null; }
 }
 
 async function verDocumento(id) {

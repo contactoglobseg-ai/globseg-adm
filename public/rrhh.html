@@ -739,6 +739,8 @@ const VISTAS = {
   carga:      { rotulo: "Carga masiva", pintar: pintarCarga,      modulo: "remuneraciones" },
   transferencias: { rotulo: "Transferencias", pintar: pintarTransferencias,
                     modulo: "remuneraciones" },
+  /* Las liquidaciones del ERP, repartidas a cada guardia (23-12-2026). */
+  liquidaciones: { rotulo: "Liquidaciones", pintar: pintarLiquidaciones, modulo: "remuneraciones" },
 };
 
 /* Un solo grupo, el mismo que tenía en el panel. Se deja el título igual que
@@ -748,8 +750,231 @@ const VISTAS = {
 const GRUPOS = [
   { rotulo: "Personas",
     vistas: ["rrhh", "documentacion", "vacaciones", "personal", "documentos", "prevencion", "activos", "sueldos",
-             "carga", "transferencias"] },
+             "liquidaciones", "carga", "transferencias"] },
 ];
+
+// --------------------------------------------------------------- liquidaciones
+/**
+ * Personas → Liquidaciones (23-12-2026).
+ *
+ * Las liquidaciones **no se calculan acá**: las imprime el Sistema Contable.
+ * RRHH sube el PDF del mes tal como sale del ERP —todas juntas o una por
+ * archivo— y esta pantalla, **en el navegador**, lee cada hoja, encuentra el
+ * RUT del trabajador y el mes, separa las hojas de cada uno y muestra el
+ * resumen. Recién al confirmar sube, por cada persona, su PDF ya separado.
+ * Cada guardia la ve después en asistencia → «Mis liquidaciones».
+ */
+const LQ = { mes: null, analisis: null, subiendo: false };
+const RUT_EMPRESA = "780951044";
+const MESES_LQ = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+  "septiembre", "octubre", "noviembre", "diciembre"];
+const mesLindo = p => { const [a, m] = String(p).split("-").map(Number); return `${MESES_LQ[m - 1] || "?"} ${a}`; };
+const rutPlano = v => String(v || "").replace(/[^0-9kK]/g, "").toUpperCase();
+
+/* Lo que trae una hoja de liquidación del ERP. El texto llega en pedazos
+   sueltos, así que se junta todo y se busca por las etiquetas impresas. */
+function leerHojaLiquidacion(texto) {
+  const t = texto.replace(/\s+/g, " ");
+  const desde = Math.max(0, t.search(/Datos del Trabajador/i));
+  const ruts = [...t.slice(desde).matchAll(/\b(\d{1,2}\.?\d{3}\.?\d{3}-[\dkK])\b/g)]
+    .map(m => rutPlano(m[1])).filter(r => r !== RUT_EMPRESA);
+  const mes = t.match(new RegExp(`(${MESES_LQ.join("|")})\\s*-\\s*(\\d{4})`, "i"));
+  const nombre = t.match(/Nombre Trabajador:\s*(.+?)\s+(?:Fecha de Ingreso|Base Tributable|Tipo Contrato|RUT:)/i);
+  const liquido = t.match(/L[íi]quido a Pagar:\s*\$?\s*([\d.]+)/i);
+  return {
+    rut: ruts[0] || null,
+    periodo: mes ? `${mes[2]}-${String(MESES_LQ.indexOf(mes[1].toLowerCase()) + 1).padStart(2, "0")}` : null,
+    nombre: nombre ? nombre[1].trim() : null,
+    liquido: liquido ? Number(liquido[1].replace(/\./g, "")) : null,
+  };
+}
+
+/* Lee los archivos y arma un grupo por persona. Una hoja sin RUT (la segunda
+   de una liquidación larga) va con la anterior del mismo archivo. */
+async function analizarLiquidaciones(archivos, D) {
+  const pdfjs = await VisorPdf.cargar();
+  const porRut = new Map(D.trabajadores.map(t => [rutPlano(t.rut), t]));
+  const grupos = [], sueltas = [];
+  for (const [fi, archivo] of archivos.entries()) {
+    const bytes = new Uint8Array(await archivo.arrayBuffer());
+    const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+    const deNombre = (archivo.name.match(/LQ_(\d{7,9}[\dkK])_(\d{1,2})_(\d{4})/i) || []);
+    let actual = null;
+    for (let p = 1; p <= doc.numPages; p++) {
+      const pag = await doc.getPage(p);
+      const tc = await pag.getTextContent();
+      const h = leerHojaLiquidacion(tc.items.map(i => i.str).join(" "));
+      if (!h.rut && doc.numPages === 1 && deNombre[1]) h.rut = rutPlano(deNombre[1]);
+      if (!h.periodo && deNombre[3]) h.periodo = `${deNombre[3]}-${deNombre[2].padStart(2, "0")}`;
+      if (!h.rut) {
+        if (actual) actual.paginas.push(p); else sueltas.push({ archivo: archivo.name, pagina: p });
+        continue;
+      }
+      if (actual && actual.rut === h.rut && actual.archivo === fi) { actual.paginas.push(p); continue; }
+      actual = { archivo: fi, bytes, rut: h.rut, periodo: h.periodo, nombrePdf: h.nombre,
+        liquido: h.liquido, paginas: [p], trabajador: porRut.get(h.rut) || null };
+      grupos.push(actual);
+    }
+  }
+  const periodos = [...new Set(grupos.map(g => g.periodo).filter(Boolean))];
+  // Un RUT dos veces en lo subido: se queda la última, y se avisa.
+  const vistos = new Map();
+  for (const g of grupos) { if (vistos.has(g.rut)) vistos.get(g.rut).repetida = true; vistos.set(g.rut, g); }
+  return { grupos: [...vistos.values()], repetidos: grupos.length - vistos.size, sueltas, periodos,
+    nombres: archivos.map(a => a.name) };
+}
+
+async function pintarLiquidaciones(recado) {
+  const caja = $("#app");
+  let D;
+  try {
+    D = await pedir("/liquidaciones" + (LQ.mes ? `?mes=${LQ.mes}` : ""));
+  } catch (e) {
+    caja.innerHTML = `<section class="caja"><div class="caja__tit"><h2>Liquidaciones</h2></div>
+      ${aviso("ojo", "Esta pantalla todavía no se puede usar. ", e.message)}</section>`;
+    return;
+  }
+  LQ.mes = D.periodo;
+  const meses = [...new Set([D.periodo, ...D.meses])].sort().reverse();
+  const A = LQ.analisis;
+  const yaCargadas = new Set(D.liquidaciones.map(l => l.trabajador_id));
+
+  let resumen = "";
+  if (A) {
+    const periodo = A.periodos.length === 1 ? A.periodos[0] : null;
+    const buenas = A.grupos.filter(g => g.trabajador);
+    const malas = A.grupos.filter(g => !g.trabajador);
+    const enEsteMes = periodo === D.periodo ? yaCargadas : new Set();
+    const activosSin = D.trabajadores.filter(t => t.activo && !A.grupos.some(g => g.trabajador?.id === t.id));
+    resumen = `<section class="caja lq-resumen">
+      <div class="caja__tit"><h2>Revise antes de guardar</h2>
+        <span class="nota">${esc(A.nombres.join(", "))}</span></div>
+      ${!periodo ? aviso("mal", "No se pudo saber de qué mes son. ",
+          A.periodos.length > 1 ? `Vienen liquidaciones de ${A.periodos.map(mesLindo).join(" y ")}: suba un mes por vez.`
+            : "Ninguna hoja dice el mes. ¿Es el PDF de liquidaciones del Sistema Contable?") : ""}
+      <p class="lq-cifras">
+        <span class="lq-ok">✔ ${buenas.length} ${buenas.length === 1 ? "liquidación" : "liquidaciones"} de <b>${periodo ? mesLindo(periodo) : "—"}</b></span>
+        ${malas.length ? `<span class="lq-mal">⚠ ${malas.length} con un RUT que no está en adm</span>` : ""}
+        ${A.sueltas.length ? `<span class="lq-mal">⚠ ${A.sueltas.length} ${A.sueltas.length === 1 ? "hoja" : "hojas"} sin RUT</span>` : ""}
+        ${A.repetidos ? `<span class="lq-mal">⚠ ${A.repetidos} RUT repetido (se usa la última)</span>` : ""}
+      </p>
+      <div class="desliza"><table class="tabla lq-tabla"><thead><tr>
+        <th>Trabajador en adm</th><th>RUT</th><th>Nombre en la liquidación</th><th class="num">Líquido</th><th>Hojas</th><th></th>
+      </tr></thead><tbody>
+      ${A.grupos.map(g => `<tr class="${g.trabajador ? "" : "lq-fila-mal"}">
+        <td>${g.trabajador ? `<b>${esc(g.trabajador.nombre)}</b>` : '<span class="lq-mal">No está en adm</span>'}</td>
+        <td class="nowrap">${rutLindoSeguro(g.rut)}</td>
+        <td>${esc(g.nombrePdf || "—")}</td>
+        <td class="num nowrap">${g.liquido != null ? clp(g.liquido) : "—"}</td>
+        <td>${g.paginas.length}</td>
+        <td class="sub">${g.trabajador && enEsteMes.has(g.trabajador.id) ? "Reemplaza la que había" : ""}</td>
+      </tr>`).join("")}
+      </tbody></table></div>
+      ${malas.length ? `<p class="sub" style="padding:0 16px">Las que no están en adm no se guardan. Cree su ficha y vuelva a subir el archivo.</p>` : ""}
+      ${periodo && activosSin.length ? `<details class="lq-faltan"><summary>${activosSin.length} trabajadores activos sin liquidación en este archivo</summary>
+        <p>${activosSin.map(t => esc(t.nombre)).join(" · ")}</p></details>` : ""}
+      <div class="botones" style="padding:12px 16px 16px">
+        <button class="bt" type="button" id="lq-confirmar" ${periodo && buenas.length ? "" : "disabled"}>
+          Confirmar y guardar ${buenas.length}</button>
+        <button class="bt bt--fino" type="button" id="lq-cancelar">Cancelar</button>
+        <span class="mensaje" id="m-lq"></span>
+      </div>
+    </section>`;
+  }
+
+  const fila = l => `<tr>
+    <td><b>${esc(l.nombre)}</b></td>
+    <td class="nowrap">${rutLindoSeguro(l.rut)}</td>
+    <td class="num nowrap">${l.liquido != null ? clp(l.liquido) : "—"}</td>
+    <td class="nowrap sub">${esc(cuando(l.subido_en))}</td>
+    <td class="nowrap">${l.recibido_en ? `<span class="sello e-cerrado">Recibida ${esc(cuando(l.recibido_en))}</span>`
+      : l.visto_en ? '<span class="sello e-en_curso">La vio</span>' : '<span class="sub">No la ha abierto</span>'}</td>
+    <td class="nowrap"><a class="bt bt--fino bt--chico" href="/api/liquidaciones/${l.id}/archivo" target="_blank" rel="noopener">Ver</a>
+      <button class="bt bt--fino bt--chico" type="button" data-lq-quitar="${l.id}" data-nombre="${esc(l.nombre)}">Quitar</button></td>
+  </tr>`;
+  const recibidas = D.liquidaciones.filter(l => l.recibido_en).length;
+
+  caja.innerHTML = `${resumen}
+  <section class="caja">
+    <div class="caja__tit"><h2>Liquidaciones de sueldo</h2>
+      <span class="nota">Cada guardia ve la suya en asistencia → «Mis liquidaciones»</span></div>
+    <div class="rejilla">
+      <label class="campo"><span>Mes</span>
+        <select id="lq-mes">${meses.map(m => `<option value="${m}"${m === D.periodo ? " selected" : ""}>${esc(mesLindo(m))}</option>`).join("")}</select></label>
+      <label class="campo" style="grid-column:span 2"><span>Subir las liquidaciones del Sistema Contable</span>
+        <span class="bt bt--fino" style="align-self:flex-start">${LQ.subiendo ? "Leyendo el PDF…" : "Elegir el PDF del ERP…"}</span>
+        <input type="file" id="lq-archivo" accept="application/pdf,.pdf" multiple hidden></label>
+    </div>
+    <p class="sub" style="padding:0 16px 12px">Descargue del ERP las liquidaciones del mes, todas juntas en un PDF o una por archivo,
+      y súbalas tal cual. adm reconoce a cada trabajador por su RUT y le muestra el resumen antes de guardar.
+      Si vuelve a subir un mes, la nueva reemplaza a la anterior.</p>
+    ${D.liquidaciones.length ? `<p class="sub" style="padding:0 16px">${D.liquidaciones.length} cargadas en ${esc(mesLindo(D.periodo))}
+      · ${recibidas} con la recepción firmada</p>
+    <div class="desliza"><table class="tabla lq-tabla"><thead><tr>
+      <th>Trabajador</th><th>RUT</th><th class="num">Líquido</th><th>Subida</th><th>El guardia</th><th></th>
+    </tr></thead><tbody>${D.liquidaciones.map(fila).join("")}</tbody></table></div>`
+    : `<p class="sub" style="padding:0 16px 16px">Todavía no hay liquidaciones de ${esc(mesLindo(D.periodo))}.</p>`}
+    ${D.liquidaciones.length && D.sin_liquidacion.length ? `<details class="lq-faltan"><summary>${D.sin_liquidacion.length} activos sin liquidación de este mes</summary>
+      <p>${D.sin_liquidacion.map(t => esc(t.nombre)).join(" · ")}</p></details>` : ""}
+    <p class="mensaje" id="m-lq-lista" style="padding:0 16px 12px"></p>
+  </section>`;
+
+  $("#lq-mes").onchange = e => { LQ.mes = e.target.value; LQ.analisis = null; pintarLiquidaciones(); };
+  $("#lq-archivo").onchange = async e => {
+    const archivos = [...e.target.files];
+    if (!archivos.length) return;
+    LQ.subiendo = true; pintarLiquidaciones();
+    try {
+      LQ.analisis = await analizarLiquidaciones(archivos, D);
+      if (LQ.analisis.periodos.length === 1) LQ.mes = LQ.analisis.periodos[0];
+    } catch (err) {
+      LQ.analisis = null;
+      alert("No se pudo leer el PDF: " + err.message);
+    }
+    LQ.subiendo = false; pintarLiquidaciones();
+  };
+  if ($("#lq-cancelar")) $("#lq-cancelar").onclick = () => { LQ.analisis = null; pintarLiquidaciones(); };
+  if ($("#lq-confirmar")) $("#lq-confirmar").onclick = () => guardarLiquidaciones()
+    .catch(err => { decir($("#m-lq"), err.message, "error"); $("#lq-confirmar").disabled = false; });
+  caja.querySelectorAll("[data-lq-quitar]").forEach(b => b.onclick = async () => {
+    if (!confirm(`¿Quitar la liquidación de ${b.dataset.nombre} de ${mesLindo(D.periodo)}?\n\nEl guardia deja de verla en asistencia.`)) return;
+    try { await pedir(`/liquidaciones/${b.dataset.lqQuitar}`, { method: "DELETE" }); pintarLiquidaciones(); }
+    catch (err) { decir($("#m-lq-lista"), err.message, "error"); }
+  });
+}
+
+/* Separa las hojas de cada uno con pdf-lib y sube una por una. */
+async function guardarLiquidaciones() {
+  const A = LQ.analisis, periodo = A.periodos[0];
+  const buenas = A.grupos.filter(g => g.trabajador);
+  $("#lq-confirmar").disabled = true;
+  await cargarScript(PDFLIB, "el armador de PDF");
+  const { PDFDocument } = window.PDFLib;
+  const fuentes = new Map();
+  let hechas = 0;
+  for (const g of buenas) {
+    decir($("#m-lq"), `Guardando ${hechas + 1} de ${buenas.length}: ${g.trabajador.nombre}…`);
+    if (!fuentes.has(g.archivo)) fuentes.set(g.archivo, await PDFDocument.load(g.bytes));
+    const src = fuentes.get(g.archivo);
+    const nuevo = await PDFDocument.create();
+    const copias = await nuevo.copyPages(src, g.paginas.map(p => p - 1));
+    copias.forEach(c => nuevo.addPage(c));
+    nuevo.setTitle(`Liquidación ${mesLindo(periodo)} - ${g.trabajador.nombre}`);
+    const bytes = await nuevo.save();
+    const r = await fetch(`/api/liquidaciones/archivo?mes=${periodo}&trabajador=${g.trabajador.id}`, {
+      method: "POST",
+      headers: { "content-type": "application/pdf", "x-liquido": String(g.liquido ?? ""),
+        "x-paginas": String(g.paginas.length) },
+      body: bytes,
+    });
+    const c = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`${g.trabajador.nombre}: ${c.error || "error " + r.status}. Se guardaron ${hechas}.`);
+    hechas++;
+  }
+  LQ.analisis = null; LQ.mes = periodo;
+  await pintarLiquidaciones();
+  decir($("#m-lq-lista"), `Listo: ${hechas} liquidaciones de ${mesLindo(periodo)} guardadas. Los guardias ya las ven en asistencia.`, "ok");
+}
 
 // ------------------------------------------------------------------ vacaciones
 /**

@@ -959,3 +959,13 @@ details.anuladas table{margin-top:8px}
   border:1px dashed var(--borde);border-radius:var(--r-s);background:var(--sup-2)}
 .pide-empresa[hidden]{display:none}
 .pide-empresa input{margin-top:3px}
+
+/* Personas → Liquidaciones (23-12-2026) */
+.lq-resumen{border-color:var(--acento)}
+.lq-cifras{display:flex;flex-wrap:wrap;gap:8px 18px;padding:0 16px;margin:4px 0 10px;font-size:.9rem}
+.lq-ok{color:var(--verde,#2e9e5b)}
+.lq-mal{color:var(--rojo,#d9534f);font-weight:600}
+.lq-fila-mal td{background:color-mix(in srgb,var(--rojo,#d9534f) 7%,transparent)}
+.desliza table.lq-tabla{min-width:640px}
+.lq-faltan{padding:0 16px 12px;font-size:.86rem;color:var(--texto-2)}
+.lq-faltan summary{cursor:pointer;color:var(--texto)}
