@@ -33,6 +33,7 @@ import * as alertas from './alertas.js';
 import * as mandante from './mandante.js';
 import * as tareas from './tareas.js';
 import * as compras from './compras.js';
+import * as transf from './transferencias.js';
 import * as maestros from './maestros.js';
 import * as notasVenta from './notas.js';
 import * as contab from './contabilidad.js';
@@ -347,6 +348,7 @@ async function api(request, env, url, usuario) {
         || /^\/documentos\/prevencion(\/carpeta|\/guardados)?$/.test(ruta)
         || /^\/tareas\/\d+\/archivo$/.test(ruta)
         || /^\/compras\/\d+\/archivo$/.test(ruta)
+        || /^\/transferencias\/\d+\/(respaldo|comprobante)$/.test(ruta)
         || ruta === '/liquidaciones/archivo');
 
   // PUT entra desde el 04-11-2026: la semana de la rotación se manda entera y
@@ -1604,6 +1606,48 @@ async function api(request, env, url, usuario) {
     if (mC && metodo === 'GET') {
       const a = await compras.archivo(env, Number(mC[1]));
       if (!a) return error('Esa orden no tiene archivo', 404);
+      return new Response(a.contenido, { headers: {
+        'content-type': a.tipo, 'content-disposition': arch.comoAdjunto(a.nombre),
+        ...(a.tipo === 'application/pdf' ? {} : { 'content-security-policy': "default-src 'none'" }),
+        'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY',
+        'cache-control': 'no-store, private', ...soloHttps(),
+      } });
+    }
+    return error('Ruta no encontrada', 404);
+  }
+
+  /**
+   * Pagos y transferencias (24-12-2026). El permiso `transferencias` abre la
+   * pantalla para solicitar; subir, aceptar y pagar es solo de las cuentas de
+   * PAGOS_SUBEN. Ver src/transferencias.js.
+   */
+  if (ruta === '/transferencias' || ruta.startsWith('/transferencias/')) {
+    if (!puede(usuario, 'transferencias')) return error('Sin acceso a este módulo', 403);
+    if (!(await transf.tablaLista(env))) {
+      const aviso = `Falta aplicar la migración ${transf.MIGRACION} en Supabase.`;
+      return json({ sin_migracion: true, migracion: transf.MIGRACION, aviso, error: aviso }, 503);
+    }
+    const yo = usuario.usuario;
+    const resp = (r, ok = 200) => (r.error ? error(r.error, r.status) : json(r, ok));
+    if (ruta === '/transferencias' && metodo === 'GET') return json(await transf.listar(env, yo));
+    if (ruta === '/transferencias' && metodo === 'POST') return resp(await transf.crear(env, yo, cuerpo, url.origin), 201);
+    let mT = ruta.match(/^\/transferencias\/(\d+)$/);
+    if (mT && metodo === 'PATCH') return resp(await transf.editar(env, yo, Number(mT[1]), cuerpo));
+    mT = ruta.match(/^\/transferencias\/(\d+)\/(aceptar|rechazar|pagar|deshacer|anular)$/);
+    if (mT && metodo === 'POST') return resp(await transf.cambiar(env, yo, Number(mT[1]), mT[2], cuerpo, url.origin));
+    mT = ruta.match(/^\/transferencias\/(\d+)\/(respaldo|comprobante)$/);
+    if (mT && metodo === 'POST') {
+      if (Number(request.headers.get('content-length') || 0) > arch.MAX_BYTES) {
+        return error('El archivo pesa más de 10 MB', 413);
+      }
+      const bytes = new Uint8Array(await request.arrayBuffer());
+      let nombre = '';
+      try { nombre = decodeURIComponent(request.headers.get('x-archivo-nombre') || ''); } catch (_) {}
+      return resp(await transf.subirArchivo(env, yo, Number(mT[1]), mT[2], bytes, nombre), 201);
+    }
+    if (mT && metodo === 'GET') {
+      const a = await transf.archivo(env, yo, Number(mT[1]), mT[2]);
+      if (!a) return error('Ese pago no tiene ese archivo', 404);
       return new Response(a.contenido, { headers: {
         'content-type': a.tipo, 'content-disposition': arch.comoAdjunto(a.nombre),
         ...(a.tipo === 'application/pdf' ? {} : { 'content-security-policy': "default-src 'none'" }),
@@ -2943,6 +2987,7 @@ async function esquemaExpuesto(env) {
 // que llegaron en una migración posterior y que son la señal de que esa
 // migración entró.
 const RELACIONES = [
+  'transferencias',
   'usuarios', 'clientes', 'instalaciones', 'servicios', 'tarifas',
   'ciclos', 'extras', 'bitacora', 'cotizaciones', 'cotizacion_items',
   'contactos', 'trabajadores', 'marcas',

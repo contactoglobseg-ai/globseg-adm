@@ -55,6 +55,8 @@ export const MODULOS = [
     abre: 'Las órdenes de compra emitidas a proveedores (las aprueban José o Joaquín) y las recibidas de clientes, con su PDF y sus facturas.' },
   { codigo: 'maestros', rotulo: 'Clientes y proveedores', corto: 'Registros',
     abre: 'Las hojas de clientes y de proveedores: crearlos, corregirlos, desactivarlos e importar la lista del sistema contable.' },
+  { codigo: 'transferencias', rotulo: 'Pagos y transferencias', corto: 'Pagos',
+    abre: 'Solicitar pagos y ver los propios. Subirlos, aceptarlos y marcarlos pagados es solo del contador, aunque otra cuenta tenga este permiso.' },
 ];
 
 export const CODIGOS = MODULOS.map((m) => m.codigo);

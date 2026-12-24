@@ -5340,6 +5340,9 @@ function accesosInicio() {
   if (abreVista("contabilidad")) {
     A.push({ k: "contabilidad", tit: "Contabilidad", sub: "Banco, resultados, flujo de caja y deudores", href: "/contabilidad", tono: "ambar" });
   }
+  if (abreVista("transferencias")) {
+    A.push({ k: "cobranza", tit: "Pagos", sub: "Transferencias por hacer y solicitudes", vista: "transferencias", tono: "violeta" });
+  }
   // Personas vive en su propia página (/rrhh): se entra con RRHH, Prevención
   // (documentos) o remuneraciones, igual que allá.
   if (tienePermiso("rrhh", "documentos", "remuneraciones")) {
@@ -6001,6 +6004,311 @@ async function coSubir(id, archivo) {
   return c;
 }
 
+/* ===================================================== pagos y transferencias
+
+   Una sola lista de lo que hay que pagar (24-12-2026). La sube y la autoriza
+   solo el contador; el resto solicita y ve lo suyo. Lo que no tiene respaldo
+   va en rojo con su plazo. Las reglas las cumple el servidor
+   (src/transferencias.js); acá solo se muestran los botones que corresponden. */
+
+const TR = { datos: null, pestana: "", buscar: "", abierta: null, form: null, aviso: null };
+const TR_ESTADO = {
+  solicitado: ["Por revisar", "e-solicitar_oc"], por_pagar: ["Por pagar", "e-pendiente_facturacion"],
+  pagado: ["Pagado", "e-cerrado"], rechazado: ["Rechazado", "e-rechazada"], anulado: ["Anulado", "e-en_curso"],
+};
+const TR_PEST = {
+  solicitado: ["Solicitudes", p => p.estado === "solicitado"],
+  por_pagar: ["Por pagar", p => p.estado === "por_pagar"],
+  sin_respaldo: ["Sin respaldo", p => p.sin_respaldo && p.estado !== "solicitado"],
+  pagado: ["Pagados", p => p.estado === "pagado"],
+  cerrado: ["Rechazados y anulados", p => p.estado === "rechazado" || p.estado === "anulado"],
+};
+const TR_BANCOS = ["Banco Santander", "Banco de Chile", "BancoEstado", "BCI", "Scotiabank", "Itaú", "Banco Falabella",
+  "Banco Security", "BICE", "Banco Ripley", "Banco Consorcio", "Coopeuch", "Mercado Pago", "Tenpo", "Prepago Los Héroes"];
+const trQuien = u => esc(TR.datos?.nombres?.[u] || u || "—");
+const trTipo = t => esc(TR.datos.tipos[t]?.rotulo || t);
+const trSello = p => { const [r, c] = TR_ESTADO[p.estado]; return `<span class="sello ${c}">${r}</span>`; };
+/** El respaldo en una palabra: verde si está, rojo si falta. */
+const trRespaldo = p => p.tiene_respaldo ? `<span class="sello e-cerrado">Con respaldo</span>`
+  : !p.sin_respaldo ? "—"
+  : `<span class="sello e-rechazada">Sin respaldo</span>${p.respaldo_vence
+      ? `<br><small style="color:var(--rojo)">${p.respaldo_vencido ? "venció" : "vence"} el ${fecha(p.respaldo_vence)}</small>` : ""}`;
+
+async function pintarTransferencias() {
+  try {
+    TR.datos = await pedir("/transferencias");
+  } catch (e) {
+    $("#app").innerHTML = `<section class="caja"><div class="caja__tit"><h2>Pagos y transferencias</h2></div>
+      ${aviso("mal", "No se pudo abrir. ", e.message)}</section>`;
+    return;
+  }
+  if (!TR.pestana) {
+    TR.pestana = TR.datos.puedo_subir && !TR.datos.pagos.some(TR_PEST.solicitado[1]) ? "por_pagar" : "solicitado";
+  }
+  trPintar();
+}
+
+function trPintar() {
+  const d = TR.datos, jefe = d.puedo_subir;
+  const de = k => d.pagos.filter(TR_PEST[k][1]);
+  const suma = xs => xs.reduce((s, p) => s + Number(p.monto), 0);
+  const q = sinTildesTr(TR.buscar);
+  const lista = de(TR.pestana).filter(p => !q || sinTildesTr([p.id, p.beneficiario, p.rut, p.motivo, p.documento,
+    d.tipos[p.tipo]?.rotulo, p.numero_operacion, d.nombres[p.solicitado_por]].join(" ")).includes(q));
+  // Por pagar va por fecha límite, con lo urgente primero; lo demás, lo último arriba.
+  if (TR.pestana === "por_pagar") lista.sort((a, b) => (b.urgente - a.urgente)
+    || String(a.fecha_limite || "9999").localeCompare(String(b.fecha_limite || "9999")) || a.id - b.id);
+  if (TR.pestana === "pagado") lista.sort((a, b) => b.pagado_en.localeCompare(a.pagado_en) || b.id - a.id);
+  const abierta = TR.abierta && d.pagos.find(p => p.id === TR.abierta);
+  const sinR = de("sin_respaldo"), porPagar = de("por_pagar"), sol = de("solicitado");
+  const vacio = { solicitado: jefe ? "No hay solicitudes por revisar." : "No tiene solicitudes en revisión.",
+    por_pagar: "No hay pagos pendientes.", sin_respaldo: "Todos los pagos tienen su respaldo.",
+    pagado: "Todavía no hay pagos marcados.", cerrado: "No hay pagos rechazados ni anulados." }[TR.pestana];
+
+  $("#app").innerHTML = `
+    ${TR.aviso ? aviso(TR.aviso[0], TR.aviso[1], "") : ""}
+    <dl class="resumen">
+      <div class="ficha ${sol.length ? "ficha--ojo" : ""}"><dt>${jefe ? "Solicitudes por revisar" : "En revisión"}</dt>
+        <dd class="num">${sol.length}</dd><small>${clp(suma(sol))} en total</small></div>
+      <div class="ficha"><dt>Por pagar</dt><dd class="num" style="font-size:1.4rem">${clp(suma(porPagar))}</dd>
+        <small>${porPagar.length} ${porPagar.length === 1 ? "pago" : "pagos"}${porPagar.some(p => p.atrasado)
+          ? `, ${porPagar.filter(p => p.atrasado).length} con la fecha pasada` : ""}</small></div>
+      <div class="ficha"><dt>Sin respaldo</dt><dd class="num"${sinR.length ? ` style="color:var(--rojo)"` : ""}>${sinR.length}</dd>
+        <small>${clp(suma(sinR))}${sinR.some(p => p.respaldo_vencido)
+          ? `, ${sinR.filter(p => p.respaldo_vencido).length} con el plazo vencido` : ""}</small></div>
+    </dl>
+    ${TR.form ? trFormulario() : ""}
+    ${abierta && !TR.form ? trDetalle(abierta) : ""}
+    <section class="caja">
+      <div class="caja__tit"><h2>Pagos y transferencias</h2>
+        <span class="nota">${jefe ? "Solo usted sube, acepta y marca pagados" : "Usted solicita; el contador revisa y paga"}</span>
+        <button class="bt bt--chico" type="button" id="tr-nueva">${jefe ? "Subir pago" : "Solicitar pago"}</button></div>
+      <div class="tar-pestanas" role="tablist">
+        ${Object.entries(TR_PEST).map(([k, [r]]) => `<button type="button" role="tab" data-tr-pest="${k}"
+          aria-selected="${k === TR.pestana}">${r}<span>${de(k).length}</span></button>`).join("")}
+      </div>
+      <div class="rejilla" style="padding-bottom:4px"><label class="campo" style="grid-column:span 2"><span>Buscar</span>
+        <input type="search" id="tr-buscar" value="${esc(TR.buscar)}" autocomplete="off"
+          placeholder="Beneficiario, RUT, motivo o N° de documento"></label></div>
+      ${lista.length ? `<div class="desliza"><table><thead><tr><th>N°</th><th>A quién</th><th>Qué se paga</th>
+          <th class="num">Monto</th><th>${TR.pestana === "pagado" ? "Pagado el" : "Pagar antes del"}</th>
+          <th>Respaldo</th><th>Estado</th><th></th></tr></thead><tbody>
+        ${lista.map(p => `<tr${p.id === TR.abierta ? ' class="fila--revisar"' : ""}>
+          <td>${p.id}</td>
+          <td><b>${esc(p.beneficiario)}</b>${p.rut ? `<small style="color:var(--texto-3)">${esc(p.rut)}</small>` : ""}</td>
+          <td style="max-width:300px">${trTipo(p.tipo)}${p.documento ? ` · ${esc(p.documento)}` : ""}<br>
+            <small style="color:var(--texto-3)">${esc(p.motivo.slice(0, 80))}${p.motivo.length > 80 ? "…" : ""}</small></td>
+          <td class="num">${clp(p.monto)}</td>
+          <td style="white-space:nowrap">${p.estado === "pagado" ? fecha(p.pagado_en) : fecha(p.fecha_limite)}
+            ${p.urgente && p.estado !== "pagado" ? `<br><small style="color:var(--rojo)">urgente</small>` : ""}
+            ${p.atrasado ? `<br><small style="color:var(--rojo)">fecha pasada</small>` : ""}</td>
+          <td>${trRespaldo(p)}</td><td>${trSello(p)}</td>
+          <td><button class="bt bt--fino bt--chico" type="button" data-tr-ver="${p.id}">Ver</button></td></tr>`).join("")}
+        </tbody></table></div>` : `<p class="vacio">${q ? "Ningún pago calza con la búsqueda." : vacio}</p>`}
+    </section>`;
+  trConectar(abierta);
+}
+const sinTildesTr = s => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+
+function trFormulario() {
+  const d = TR.datos, jefe = d.puedo_subir;
+  const edita = TR.form !== "nueva" && d.pagos.find(p => p.id === TR.form), p = edita || {};
+  const v = k => esc(p[k] ?? "");
+  return `<section class="caja"><div class="caja__tit"><h2>${edita ? `Corregir el pago N° ${p.id}` : jefe ? "Subir un pago" : "Solicitar un pago"}</h2>
+      <span class="nota">${jefe ? "" : "Lo revisa el contador antes de pagarse"}</span></div>
+    <form id="tr-form" autocomplete="off"><div class="rejilla">
+      <label class="campo"><span>Tipo de pago *</span><select name="tipo" required><option value="">Elija…</option>
+        ${Object.entries(d.tipos).map(([k, t]) => `<option value="${k}"${p.tipo === k ? " selected" : ""}>${esc(t.rotulo)}</option>`).join("")}</select></label>
+      <label class="campo" style="grid-column:span 2"><span>A quién se le paga *</span>
+        <input name="beneficiario" id="tr-benef" required list="tr-prov" value="${v("beneficiario")}" placeholder="Proveedor o persona"></label>
+      <label class="campo"><span>RUT</span><input name="rut" id="tr-rut" value="${v("rut")}" placeholder="76.123.456-7"></label>
+      <label class="campo"><span>Monto a pagar *</span><input name="monto" inputmode="numeric" required
+        value="${p.monto != null ? Number(p.monto).toLocaleString("es-CL") : ""}"></label>
+      <label class="campo"><span>N° de factura o documento</span><input name="documento" value="${v("documento")}"></label>
+      <label class="campo"><span>Pagar antes del</span><input type="date" name="fecha_limite" value="${v("fecha_limite")}"></label>
+      <label class="campo" style="grid-column:1/-1"><span>Qué se paga y por qué *</span>
+        <textarea name="motivo" rows="2" required placeholder="Ej.: cambio de embrague de la Colorado, patente ABCD-12">${v("motivo")}</textarea></label>
+      <label class="campo"><span>Banco</span><input name="banco" list="tr-bancos" value="${v("banco")}"></label>
+      <label class="campo"><span>Tipo de cuenta</span><select name="tipo_cuenta">
+        ${["", "Cuenta corriente", "Cuenta vista", "Cuenta RUT", "Cuenta de ahorro"].map(t =>
+          `<option value="${t}"${(p.tipo_cuenta || "") === t ? " selected" : ""}>${t || "—"}</option>`).join("")}</select></label>
+      <label class="campo"><span>N° de cuenta</span><input name="numero_cuenta" value="${v("numero_cuenta")}"></label>
+      ${p.tiene_respaldo ? "" : `
+      <label class="campo" style="grid-column:1/-1"><span>Respaldo: factura, boleta o rendición (PDF o foto)</span>
+        <input type="file" id="tr-archivo" accept="application/pdf,image/*"></label>
+      <label class="campo" style="grid-column:1/-1"><span>Si no hay respaldo, por qué</span>
+        <input name="motivo_sin_respaldo" value="${v("motivo_sin_respaldo")}" placeholder="Queda en rojo, con 5 días hábiles para entregarlo"></label>`}
+      <label class="campo" style="grid-column:1/-1"><span style="display:flex;gap:8px;align-items:center;font-size:.88rem;color:var(--texto)">
+        <input type="checkbox" name="urgente" style="width:auto"${p.urgente ? " checked" : ""}> Es urgente</span></label>
+      <label class="campo" id="tr-dup" style="grid-column:1/-1" hidden><span style="display:flex;gap:8px;align-items:center;font-size:.88rem;color:var(--texto)">
+        <input type="checkbox" name="confirmar_duplicado" style="width:auto"> Lo revisé: es un pago distinto</span></label>
+    </div>
+    <datalist id="tr-prov">${d.proveedores.map(x => `<option value="${esc(x.nombre)}">`).join("")}</datalist>
+    <datalist id="tr-bancos">${TR_BANCOS.map(b => `<option value="${b}">`).join("")}</datalist>
+    <div class="pie-form"><button class="bt" type="submit">${edita ? (p.estado === "rechazado" ? "Corregir y volver a solicitar" : "Guardar cambios")
+        : jefe ? "Subir a la lista de pagos" : "Enviar solicitud"}</button>
+      <button class="bt bt--fino" type="button" id="tr-cancelar">Cancelar</button><span class="mensaje" id="tr-m-form"></span></div>
+    </form></section>`;
+}
+
+function trDetalle(p) {
+  const d = TR.datos, jefe = d.puedo_subir, mia = p.solicitado_por === estado.usuario.usuario;
+  const abierto = ["solicitado", "rechazado"].includes(p.estado);
+  const edita = jefe ? ["solicitado", "por_pagar"].includes(p.estado) : abierto;
+  const respalda = p.estado !== "anulado" && (jefe || abierto || !p.tiene_respaldo);
+  const anula = jefe ? ["solicitado", "por_pagar", "rechazado"].includes(p.estado) : abierto;
+  const dato = (r, v) => `<div class="campo"><span>${r}</span><p style="margin:2px 0 0;color:var(--texto);font-size:.9rem">${v}</p></div>`;
+  const dia = s => fecha(String(s).slice(0, 10));
+  return `<section class="caja" id="tr-detalle">
+    <div class="caja__tit"><h2>Pago N° ${p.id} · ${esc(p.beneficiario)}</h2>${trSello(p)}<span style="flex:1"></span>
+      <button class="bt bt--fino bt--chico" type="button" id="tr-cerrar">Cerrar</button></div>
+    ${p.sin_respaldo ? aviso("mal", "Sin respaldo. ", `${p.motivo_sin_respaldo || "No se adjuntó el documento."}${p.respaldo_vence
+      ? ` ${p.respaldo_vencido ? "El plazo venció" : "Hay que entregarlo a más tardar"} el ${fecha(p.respaldo_vence)}.` : ""}`) : ""}
+    ${p.aviso_duplicado ? aviso("ojo", "Se parece a otro pago. ", p.aviso_duplicado) : ""}
+    ${p.estado === "rechazado" ? aviso("mal", "Rechazado. ", p.nota_estado || "") : ""}
+    ${p.estado === "anulado" ? aviso("ojo", "Anulado. ", p.nota_estado || "") : ""}
+    <div class="rejilla">
+      ${dato("Monto", `<b style="font-size:1.15rem">${clp(p.monto)}</b>`)}
+      ${dato("Tipo", `${trTipo(p.tipo)}${p.documento ? ` · ${esc(p.documento)}` : ""}`)}
+      ${dato("Pagar antes del", `${fecha(p.fecha_limite)}${p.urgente ? " · <b>urgente</b>" : ""}`)}
+      ${dato("RUT", esc(p.rut || "—"))}
+      ${dato("Cuenta de destino", esc([p.banco, p.tipo_cuenta, p.numero_cuenta].filter(Boolean).join(" · ") || "—"))}
+      ${jefe ? dato("Cuenta contable", esc(d.tipos[p.tipo]?.cuenta || "—")) : ""}
+      ${dato("Solicitado por", `${trQuien(p.solicitado_por)} el ${dia(p.creado_en)}`)}
+      ${p.autorizado_por ? dato("Autorizado por", `${trQuien(p.autorizado_por)} el ${dia(p.autorizado_en)}`) : ""}
+      ${p.pagado_en ? dato("Pagado", `${fecha(p.pagado_en)}${p.numero_operacion ? ` · operación ${esc(p.numero_operacion)}` : ""}`) : ""}
+      <div class="campo" style="grid-column:1/-1"><span>Qué se paga y por qué</span>
+        <p style="margin:2px 0 0;color:var(--texto);font-size:.9rem">${esc(p.motivo)}</p></div>
+    </div>
+    <div class="pie-form">
+      ${p.tiene_respaldo ? `<a class="bt bt--fino bt--chico" href="/api/transferencias/${p.id}/respaldo" target="_blank" rel="noopener">Ver respaldo</a>` : ""}
+      ${p.tiene_comprobante ? `<a class="bt bt--fino bt--chico" href="/api/transferencias/${p.id}/comprobante" target="_blank" rel="noopener">Ver comprobante</a>` : ""}
+      ${respalda ? `<label class="bt bt--fino bt--chico" style="cursor:pointer">${p.tiene_respaldo ? "Reemplazar respaldo" : "Adjuntar respaldo"}
+        <input type="file" data-tr-subir="respaldo" accept="application/pdf,image/*" hidden></label>` : ""}
+      ${jefe && p.estado === "pagado" ? `<label class="bt bt--fino bt--chico" style="cursor:pointer">${p.tiene_comprobante ? "Reemplazar comprobante" : "Adjuntar comprobante"}
+        <input type="file" data-tr-subir="comprobante" accept="application/pdf,image/*" hidden></label>` : ""}
+      ${jefe && p.estado === "por_pagar" ? `<button class="bt bt--fino bt--chico" type="button" id="tr-copiar">Copiar datos para el banco</button>` : ""}
+      ${edita ? `<button class="bt bt--fino bt--chico" type="button" id="tr-editar">Corregir</button>` : ""}
+      ${jefe && p.estado === "solicitado" ? `<button class="bt bt--chico" type="button" data-tr-accion="aceptar">Aceptar y pasar a pagos</button>` : ""}
+      <span class="mensaje" id="tr-m-det"></span>
+    </div>
+    ${jefe && p.estado === "por_pagar" ? `<div class="pie-form">
+      <label class="campo"><span>Fecha del banco</span><input type="date" id="tr-fecha" max="${d.hoy}" value="${d.hoy}"></label>
+      <label class="campo"><span>N° de operación</span><input id="tr-operacion"></label>
+      <label class="campo"><span>Comprobante (opcional)</span><input type="file" id="tr-comp" accept="application/pdf,image/*"></label>
+      <button class="bt bt--chico" type="button" id="tr-pagar" style="align-self:flex-end">Marcar pagado</button></div>` : ""}
+    ${anula || (jefe && p.estado === "pagado") ? `<div class="pie-form">
+      <input id="tr-nota" placeholder="Motivo" aria-label="Motivo" style="max-width:380px">
+      ${jefe && p.estado === "solicitado" ? `<button class="bt bt--fino bt--chico" type="button" data-tr-accion="rechazar">Rechazar</button>` : ""}
+      ${anula ? `<button class="bt bt--fino bt--chico" type="button" data-tr-accion="anular">${!jefe && mia ? "Retirar solicitud" : "Anular"}</button>` : ""}
+      ${jefe && p.estado === "pagado" ? `<button class="bt bt--fino bt--chico" type="button" data-tr-accion="deshacer">Volver a por pagar</button>` : ""}
+    </div>` : ""}
+  </section>`;
+}
+
+async function trSubir(id, cual, archivo) {
+  const r = await fetch(`/api/transferencias/${id}/${cual}`, { method: "POST", body: archivo,
+    headers: { "x-archivo-nombre": encodeURIComponent(archivo.name) } });
+  const c = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(c.error || `Error ${r.status}`);
+}
+
+function trConectar(abierta) {
+  const recargar_ = async av => { TR.aviso = av || null; TR.datos = await pedir("/transferencias"); trPintar(); };
+  for (const b of document.querySelectorAll("[data-tr-pest]")) b.onclick = () => {
+    TR.pestana = b.dataset.trPest; TR.abierta = TR.form = TR.aviso = null; trPintar();
+  };
+  const busca = $("#tr-buscar");
+  busca.oninput = () => {
+    TR.buscar = busca.value;
+    clearTimeout(busca._t);
+    busca._t = setTimeout(() => {
+      // Con el formulario abierto no se repinta: se perdería lo escrito.
+      if (TR.form || !document.body.contains(busca)) return;
+      const donde = busca.selectionStart;
+      trPintar();
+      const n = $("#tr-buscar"); n.focus(); n.setSelectionRange(donde, donde);
+    }, 200);
+  };
+  $("#tr-nueva").onclick = () => { TR.form = "nueva"; TR.abierta = TR.aviso = null; trPintar(); window.scrollTo(0, 0); };
+  for (const b of document.querySelectorAll("[data-tr-ver]")) b.onclick = () => {
+    TR.abierta = Number(b.dataset.trVer); TR.form = TR.aviso = null; trPintar(); window.scrollTo(0, 0);
+  };
+
+  const f = $("#tr-form");
+  if (f) {
+    $("#tr-cancelar").onclick = () => { TR.form = null; trPintar(); };
+    $("#tr-benef").onchange = e => {
+      const x = TR.datos.proveedores.find(y => y.nombre === e.target.value);
+      if (x?.rut && !$("#tr-rut").value) $("#tr-rut").value = rutLindo(x.rut);
+    };
+    f.onsubmit = async ev => {
+      ev.preventDefault();
+      const m = $("#tr-m-form"), bt = f.querySelector("button[type=submit]");
+      const archivo = $("#tr-archivo")?.files?.[0], edita = TR.form !== "nueva" ? TR.form : null;
+      const c = { ...Object.fromEntries(new FormData(f)), urgente: f.urgente.checked,
+        confirmar_duplicado: f.confirmar_duplicado.checked, con_archivo: !!archivo };
+      decir(m, "Guardando…"); bt.disabled = true;
+      let r;
+      try {
+        r = await pedir(edita ? `/transferencias/${edita}` : "/transferencias",
+          { method: edita ? "PATCH" : "POST", body: JSON.stringify(c) });
+      } catch (e) {
+        if (e.message.startsWith("Posible pago duplicado")) $("#tr-dup").hidden = false;
+        decir(m, e.message, "error"); bt.disabled = false; return;
+      }
+      let nota = r.aviso && !r.aviso.ok ? ` El correo de aviso no salió (${r.aviso.error}).` : "";
+      if (archivo) {
+        try { await trSubir(r.pago.id, "respaldo", archivo); }
+        catch (e) { nota += ` El respaldo no se subió (${e.message}); agréguelo desde el pago.`; }
+      }
+      TR.form = null; TR.abierta = r.pago.id; TR.pestana = r.pago.estado;
+      await recargar_([nota ? "ojo" : "bien", (edita ? "Cambios guardados." : r.pago.estado === "por_pagar"
+        ? "Pago subido a la lista." : "Solicitud enviada al contador.") + nota]);
+    };
+  }
+
+  if (!abierta || TR.form) return;
+  const m = $("#tr-m-det");
+  $("#tr-cerrar").onclick = () => { TR.abierta = TR.aviso = null; trPintar(); };
+  if ($("#tr-editar")) $("#tr-editar").onclick = () => { TR.form = abierta.id; TR.aviso = null; trPintar(); window.scrollTo(0, 0); };
+  if ($("#tr-copiar")) $("#tr-copiar").onclick = async () => {
+    const t = [abierta.beneficiario, abierta.rut, abierta.banco, abierta.tipo_cuenta, abierta.numero_cuenta,
+      String(abierta.monto), `Pago ${abierta.id}${abierta.documento ? " doc " + abierta.documento : ""}`].filter(Boolean).join("\n");
+    try { await navigator.clipboard.writeText(t); decir(m, "Datos copiados", "ok"); }
+    catch { decir(m, "El navegador no dejó copiar", "error"); }
+  };
+  const accion = async (a, cuerpo, texto, bt) => {
+    decir(m, "Guardando…"); bt.disabled = true;
+    try {
+      const r = await pedir(`/transferencias/${abierta.id}/${a}`, { method: "POST", body: JSON.stringify(cuerpo) });
+      let nota = r.aviso && !r.aviso.ok ? ` El correo de aviso no salió (${r.aviso.error}).` : "";
+      const comp = a === "pagar" && $("#tr-comp").files[0];
+      if (comp) {
+        try { await trSubir(abierta.id, "comprobante", comp); }
+        catch (e) { nota += ` El comprobante no se subió (${e.message}).`; }
+      }
+      TR.pestana = ["rechazado", "anulado"].includes(r.pago.estado) ? "cerrado" : r.pago.estado;
+      await recargar_([nota ? "ojo" : "bien", texto + nota]);
+    } catch (e) { decir(m, e.message, "error"); bt.disabled = false; }
+  };
+  const TXT = { aceptar: "Solicitud aceptada: ya está en Por pagar.", rechazar: "Solicitud rechazada.",
+                anular: "Pago anulado.", deshacer: "El pago volvió a Por pagar." };
+  for (const b of document.querySelectorAll("[data-tr-accion]")) b.onclick = () => {
+    const a = b.dataset.trAccion, nota = $("#tr-nota")?.value.trim() || "";
+    if (a !== "aceptar" && !nota && TR.datos.puedo_subir) { decir(m, "Escriba el motivo", "error"); $("#tr-nota").focus(); return; }
+    accion(a, { nota }, TXT[a], b);
+  };
+  if ($("#tr-pagar")) $("#tr-pagar").onclick = e =>
+    accion("pagar", { pagado_en: $("#tr-fecha").value, numero_operacion: $("#tr-operacion").value }, "Pago marcado como pagado.", e.target);
+  for (const i of document.querySelectorAll("[data-tr-subir]")) i.onchange = async () => {
+    if (!i.files[0]) return;
+    decir(m, "Subiendo…");
+    try { await trSubir(abierta.id, i.dataset.trSubir, i.files[0]); await recargar_(["bien", "Archivo guardado."]); }
+    catch (e) { decir(m, e.message, "error"); }
+  };
+}
+
 /* ===================================================== registros: clientes y proveedores
 
    Dos hojas con la misma pantalla (07-12-2026): la lista, el formulario para
@@ -6329,6 +6637,7 @@ const VISTAS = {
   /* Contabilidad (09-12-2026) también es su propia página: lee el Sistema
      Contable a través del Worker (src/contabilidad.js) con la misma sesión. */
   contabilidad: { rotulo: "Contabilidad", pintar: () => { location.href = "/contabilidad"; }, modulo: "facturacion" },
+  transferencias: { rotulo: "Pagos y transferencias", pintar: pintarTransferencias, modulo: "transferencias" },
   proveedores: { rotulo: "Proveedores", pintar: pintarProveedores, modulo: "maestros" },
   trabajadores: { rotulo: "Trabajadores", pintar: pintarTrabajadores, modulo: "personal" },
   libro: { rotulo: "Asistencia", pintar: pintarLibro, modulo: "personal" },
@@ -6367,7 +6676,7 @@ const VISTAS = {
 const GRUPOS = [
   { rotulo: "Espacio de trabajo", vistas: ["inicio", "tareas"] },
   { rotulo: "Cobranza",    vistas: ["panel", "calendario", "notas", "pagos", "bitacora"] },
-  { rotulo: "Contabilidad", vistas: ["contabilidad"] },
+  { rotulo: "Contabilidad", vistas: ["contabilidad", "transferencias"] },
   { rotulo: "Comercial",   vistas: ["contactos", "cotizaciones"] },
   { rotulo: "Operaciones", vistas: ["planilla", "servicio", "instalaciones", "extra", "rotacion", "libro", "trabajadores"] },
   { rotulo: "Compras",     vistas: ["compras"] },
