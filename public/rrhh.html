@@ -1055,7 +1055,7 @@ async function pintarVacacionesRrhh(recado) {
         <span class="nota">15 días hábiles por año cumplido, menos lo tomado</span></div>
       <div class="rejilla"><label class="campo"><span>Buscar</span>
         <input id="vac-busca" type="search" value="${esc(VAC.busca)}" placeholder="Nombre"></label></div>
-      <div class="desliza"><table class="vac-tabla">
+      <div class="desliza"><table class="vac-tabla vac-saldos">
         <thead><tr><th>Persona</th><th>Puede pedir</th><th>Tomados</th>
           <th>Esperando</th><th>Suma días el</th></tr></thead>
         <tbody>${saldos.map(t => `<tr>

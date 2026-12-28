@@ -916,6 +916,7 @@ details.anuladas table{margin-top:8px}
 .vac-nw{white-space:nowrap}
 /* Cinco o seis columnas cortas: no necesitan los 1080px de las tablas de datos. */
 .desliza table.vac-tabla{min-width:680px}
+.vac-saldos th:not(:first-child),.vac-saldos td:not(:first-child){text-align:center;width:13%;white-space:nowrap}
 
 /* Envío de Prevención que salió sin la firma de la prevencionista. */
 .firma-posterior{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 16px 12px;
