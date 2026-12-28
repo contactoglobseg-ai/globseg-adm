@@ -5458,7 +5458,10 @@ async function abrirParaFirmar(id, sinDesplazar) {
   }
   const caja = $("#ini-firmar-abierto");
   caja.innerHTML = '<p class="ini-vacio">Abriendo el documento…</p>';
-  const { documento: d } = await pedir(`/documentos/${id}`);
+  const [{ documento: d }, mia] = await Promise.all([pedir(`/documentos/${id}`),
+    pedir("/documentos/mi-firma-empresa").catch(() => ({ puede: false }))]);
+  const guardada = mia && mia.puede && mia.firma ? mia.firma : null;
+  const puedeGuardar = Boolean(mia && mia.puede && mia.lista);
   const puestas = new Set(d.firmas.map(f => f.rol));
   const toca = d.estado === "por_firmar" && d.firmantes.includes("empleador") && !puestas.has("empleador");
   caja.innerHTML = `<div class="ini-firma">
@@ -5474,13 +5477,22 @@ async function abrirParaFirmar(id, sinDesplazar) {
           Firmó ${esc(rolFirma(f.rol))}</div></div>`).join("")}</div>` : ""}
     ${toca ? `<div class="ini-firma__firma">
       <p class="ini-firma__eti">Firma de la empresa</p>
-      <canvas class="firma-lienzo" id="ini-lienzo"></canvas>
+      <div id="ini-con-guardada"${guardada ? "" : " hidden"}>
+        <div class="ini-firma__guardada">${guardada ? `<img src="${esc(guardada.imagen)}" alt="Su firma guardada">` : ""}</div>
+        <p class="ini-vacio" style="margin:4px 0 0">Es su firma guardada. Se pone tal cual en este documento.
+          <button class="bt-link" type="button" id="ini-otra">Dibujar otra</button></p>
+      </div>
+      <div id="ini-con-lienzo"${guardada ? " hidden" : ""}>
+        <canvas class="firma-lienzo" id="ini-lienzo"></canvas>
+        ${puedeGuardar ? `<label class="ini-firma__leido"><input type="checkbox" id="ini-guardar" checked>
+          <span>${guardada ? "Reemplazar mi firma guardada por esta" : "Guardar esta firma para no dibujarla de nuevo en los próximos documentos"}</span></label>` : ""}
+      </div>
       <label class="ini-firma__leido"><input type="checkbox" id="ini-leido">
         <span>Leí el documento completo y firmo en representación de la empresa.</span></label>
     </div>` : `<p class="ini-vacio">Este documento ya no espera la firma de la empresa.</p>`}
     <div class="ini-firma__pie">
-      ${toca ? `<button class="bt" type="button" id="ini-firmar-bt">Firmar</button>
-        <button class="bt bt--fino" type="button" id="ini-limpiar">Borrar y firmar de nuevo</button>` : ""}
+      ${toca ? `<button class="bt" type="button" id="ini-firmar-bt">${guardada ? "Firmar con mi firma guardada" : "Firmar"}</button>
+        <button class="bt bt--fino" type="button" id="ini-limpiar"${guardada ? " hidden" : ""}>Borrar y firmar de nuevo</button>` : ""}
       <button class="bt bt--fino" type="button" id="ini-cerrar">Cerrar</button>
       <span class="mensaje" id="m-ini-firma"></span>
     </div>
@@ -5490,16 +5502,32 @@ async function abrirParaFirmar(id, sinDesplazar) {
     for (const b of document.querySelectorAll("[data-firmar]")) {
       b.removeAttribute("aria-current"); b.querySelector(".ini-firmar__ir").textContent = "Revisar y firmar"; } };
   if (toca) {
-    const lienzo = Firma.conectar($("#ini-lienzo"));
-    $("#ini-limpiar").onclick = () => lienzo.limpiar();
+    let conGuardada = Boolean(guardada);
+    let lienzo = conGuardada ? null : Firma.conectar($("#ini-lienzo"));
+    $("#ini-limpiar").onclick = () => lienzo && lienzo.limpiar();
+    if ($("#ini-otra")) $("#ini-otra").onclick = () => {
+      conGuardada = false;
+      $("#ini-con-guardada").hidden = true; $("#ini-con-lienzo").hidden = false;
+      $("#ini-limpiar").hidden = false; $("#ini-firmar-bt").textContent = "Firmar";
+      lienzo = Firma.conectar($("#ini-lienzo"));
+    };
     $("#ini-firmar-bt").onclick = async () => {
       try {
-        if (lienzo.vacio()) throw new Error("Falta firmar en el recuadro.");
+        if (!conGuardada && lienzo.vacio()) throw new Error("Falta firmar en el recuadro.");
         if (!$("#ini-leido").checked) throw new Error("Falta marcar que leyó el documento.");
         $("#ini-firmar-bt").disabled = true;
         decirFirma("Guardando la firma…");
-        await pedir(`/documentos/${d.id}/firma`, { method: "POST",
-          body: JSON.stringify({ imagen: lienzo.png(), leido: true }) });
+        let cuerpoFirma;
+        if (conGuardada) {
+          cuerpoFirma = { usar_guardada: true, leido: true };
+        } else {
+          const imagen = lienzo.png();
+          if ($("#ini-guardar") && $("#ini-guardar").checked) {
+            await pedir("/documentos/mi-firma-empresa", { method: "PUT", body: JSON.stringify({ imagen }) });
+          }
+          cuerpoFirma = { imagen, leido: true };
+        }
+        await pedir(`/documentos/${d.id}/firma`, { method: "POST", body: JSON.stringify(cuerpoFirma) });
         FIRMAR.abierto = null;
         await pintarPorFirmar(`Listo: N°${d.numero} quedó con la firma de la empresa.`);
       } catch (e) {

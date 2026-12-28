@@ -954,6 +954,10 @@ details.anuladas table{margin-top:8px}
 .ini-firma__leido{display:flex;gap:8px;align-items:flex-start;justify-content:flex-start;margin-top:10px;font-size:.84rem;color:var(--texto-2);cursor:pointer;text-align:left}
 .ini-firma__leido span{flex:1;min-width:0}
 .ini-firma__leido input{flex:none;width:18px;height:18px;margin:2px 0 0}
+.ini-firma__guardada{border:1px solid var(--borde);border-radius:var(--r);background:var(--sup-2);padding:10px;display:flex;justify-content:center}
+.ini-firma__guardada img{display:block;height:90px;max-width:100%;object-fit:contain}
+[data-tema="oscuro"] .ini-firma__guardada img{filter:invert(1)}
+.bt-link{background:none;border:0;padding:0;color:var(--acento,#2563eb);text-decoration:underline;cursor:pointer;font:inherit}
 .ini-firma__pie{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}
 .pide-empresa{display:flex;gap:10px;align-items:flex-start;cursor:pointer;margin-top:10px;padding:10px 12px;
   border:1px dashed var(--borde);border-radius:var(--r-s);background:var(--sup-2)}

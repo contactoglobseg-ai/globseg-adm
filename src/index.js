@@ -1880,6 +1880,22 @@ async function api(request, env, url, usuario) {
       return json({ visible: true, documentos: await docs.porFirmarEmpresa(env) });
     }
 
+    // La firma guardada de quien firma por la empresa (28-12-2026). La ve y
+    // la cambia solo su dueño; nadie más puede leer el trazo de otro.
+    if (sub === '/mi-firma-empresa') {
+      if (metodo === 'GET') return json(await prev.estadoFirmaEmpresa(env, usuario.usuario));
+      if (metodo === 'PUT') {
+        const r = await prev.guardarFirmaEmpresa(env, usuario.usuario, usuario.nombre, cuerpo);
+        if (r.error) return error(r.error, r.status);
+        return json(r);
+      }
+      if (metodo === 'DELETE') {
+        const r = await prev.olvidarFirmaEmpresa(env, usuario.usuario);
+        if (r.error) return error(r.error, r.status);
+        return json(r);
+      }
+    }
+
     // ------------------------------------------- prevención de riesgos
     //
     // Acá no se arma nada: la prevencionista sube el PDF que ya tiene hecho y
@@ -2164,10 +2180,18 @@ async function api(request, env, url, usuario) {
       if (accion === '/firma' && metodo === 'POST') {
         const empresa = await docs.catalogos(env);
         const dato = (c) => empresa.empresa.find((e) => e.codigo === c)?.valor || null;
+        // Con la firma guardada, el trazo lo pone el servidor desde la fila
+        // del propio usuario: no se acepta una imagen de otra cuenta.
+        let datosFirma = cuerpo;
+        if (cuerpo.usar_guardada === true) {
+          const g = await prev.imagenGuardadaEmpresa(env, usuario.usuario);
+          if (g.error) return error(g.error, g.status);
+          datosFirma = { ...cuerpo, imagen: g.imagen };
+        }
         const r = await docs.firmar(env, request, id, {
           rol: 'empleador', origen: 'panel', quien: usuario.usuario,
           nombre: dato('representante'), rut: dato('representante_rut'),
-        }, cuerpo);
+        }, datosFirma);
         if (r.error) return error(r.error, r.status);
         return json(r, 201);
       }

@@ -33,7 +33,7 @@
  *  - **No manda correos.** El trabajador lo ve donde ya entra todos los días.
  */
 
-import { buscar, primero, insertar, actualizar, anotar } from './datos.js';
+import { buscar, primero, insertar, actualizar, borrar, anotar } from './datos.js';
 import { siguientesNumeros, revisarImagen } from './documentos.js';
 import * as arch from './archivos.js';
 
@@ -1169,3 +1169,65 @@ export async function darDeBajaGuardado(env, quien, id, motivo) {
 export const filaGuardada = (env, id) =>
   primero(env, 'documentos_guardados'
     + `?select=archivo_ruta,archivo_tipo,archivo_nombre&id=eq.${Number(id)}`);
+
+/* ------------------------------------------------------------------
+ * Firma guardada de la empresa (28-12-2026, pedido de José Garrido).
+ *
+ * José firma muchos documentos y dibujar la firma cada vez se le hacía
+ * pesado. Guarda su trazo una vez, en la misma tabla que la prevencionista
+ * (firmas_guardadas, una fila por cuenta), y después cada documento se
+ * firma con un clic. Lo que hace valer cada firma no cambia: sigue haciendo
+ * falta abrir el documento, marcar que lo leyó y presionar Firmar, y cada
+ * documento guarda su propia copia del trazo, la huella y quién la puso.
+ * Solo las cuentas de FIRMA_EMPRESA_USUARIOS pueden guardarla o usarla.
+ * ------------------------------------------------------------------ */
+export const firmaPorEmpresa = (env, usuario) =>
+  String(env.FIRMA_EMPRESA_USUARIOS || '').split(',')
+    .map((u) => u.trim().toLowerCase()).filter(Boolean)
+    .includes(String(usuario || '').toLowerCase());
+
+export async function estadoFirmaEmpresa(env, usuario) {
+  if (!firmaPorEmpresa(env, usuario)) return { puede: false };
+  const f = await miFirma(env, usuario);
+  if (f === undefined) return { puede: true, lista: false };
+  return { puede: true, lista: true,
+           firma: f ? { imagen: f.imagen, actualizada_en: f.actualizada_en } : null };
+}
+
+export async function guardarFirmaEmpresa(env, usuario, nombre, cuerpo) {
+  if (!firmaPorEmpresa(env, usuario)) {
+    return { error: 'Esta cuenta no firma por la empresa', status: 403 };
+  }
+  const img = revisarImagen(cuerpo?.imagen);
+  if (img.error) return { error: img.error, status: 400 };
+  const fila = {
+    imagen: img.imagen, nombre: limpio(nombre, 160) || String(usuario),
+    cargo: 'Firma de la empresa', actualizada_en: new Date().toISOString(),
+  };
+  const ya = await miFirma(env, usuario);
+  if (ya === undefined) return { error: 'Falta la tabla firmas_guardadas', status: 503 };
+  if (ya) await actualizar(env, `firmas_guardadas?usuario=eq.${encodeURIComponent(usuario)}`, fila);
+  else await insertar(env, 'firmas_guardadas', { usuario, ...fila });
+  await anotar(env, usuario, 'firma_guardada', null,
+    ya ? 'reemplazó su firma guardada de la empresa' : 'guardó su firma de la empresa', fila.nombre);
+  return { ok: true, firma: { imagen: fila.imagen, actualizada_en: fila.actualizada_en } };
+}
+
+export async function olvidarFirmaEmpresa(env, usuario) {
+  if (!firmaPorEmpresa(env, usuario)) {
+    return { error: 'Esta cuenta no firma por la empresa', status: 403 };
+  }
+  await borrar(env, `firmas_guardadas?usuario=eq.${encodeURIComponent(usuario)}`);
+  await anotar(env, usuario, 'firma_guardada', null, 'borró su firma guardada de la empresa', null);
+  return { ok: true };
+}
+
+/** La imagen guardada para firmar un documento, o un error. */
+export async function imagenGuardadaEmpresa(env, usuario) {
+  if (!firmaPorEmpresa(env, usuario)) {
+    return { error: 'Esta cuenta no firma por la empresa', status: 403 };
+  }
+  const f = await miFirma(env, usuario);
+  if (!f) return { error: 'No tiene una firma guardada. Dibújela en el recuadro.', status: 400 };
+  return { imagen: f.imagen };
+}
