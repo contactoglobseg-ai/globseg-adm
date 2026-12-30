@@ -38,10 +38,12 @@ async function pintarTurnosExtra(mensaje) {
   { const [a, m] = hoyChile().slice(0, 7).split("-").map(Number);
     for (let i = 0; i < 13; i++) { const d = new Date(Date.UTC(a, m - 1 - i, 1)); meses.push(d.toISOString().slice(0, 7)); } }
   const ult = TEX.ultimo || {};
+  const registra = D.puede_registrar !== false;
   $("#app").innerHTML = `
-    <section class="caja" style="max-width:860px">
+    ${registra ? "" : aviso("ojo", "Solo consulta", "Los turnos extra los registran José y Joaquín Garrido. Su cuenta los puede ver y descargar en Excel.")}
+    <section class="caja" style="max-width:860px"${registra ? "" : " hidden"}>
       <div class="caja__tit"><h2>Registrar turno extra</h2>
-        <span class="nota">Lo ven y lo registran solo José y Joaquín</span></div>
+        <span class="nota">Lo registran solo José y Joaquín</span></div>
       <form id="f-tex">
         <div class="rejilla">
           <label class="campo" style="grid-column:1/-1"><span>Guardia</span>
@@ -88,7 +90,7 @@ async function pintarTurnosExtra(mensaje) {
       <div class="tex-tabla"><table><thead><tr><th>Fecha</th><th>Guardia</th><th class="tex-solo-ancho">Instalación</th><th class="num">Monto</th><th></th></tr></thead>
         <tbody>${D.turnos.map(t => `<tr><td class="nowrap">${fechaDM(t.fecha)}</td><td>${esc(t.trabajador)}<span class="sub tex-solo-angosto">${esc(t.instalacion)}</span></td>
           <td class="tex-solo-ancho">${esc(t.instalacion)}</td><td class="num nowrap">${clp(t.monto)}</td>
-          <td class="nowrap"><button class="bt bt--fino bt--chico" type="button" data-tex-quitar="${t.id}">Quitar</button></td></tr>`).join("")}
+          <td class="nowrap">${registra ? `<button class="bt bt--fino bt--chico" type="button" data-tex-quitar="${t.id}">Quitar</button>` : ""}</td></tr>`).join("")}
         </tbody></table></div>` : `<p class="vacio">No hay turnos extra registrados en ${esc(mesTexto(D.mes))}.</p>`}
     </section>`;
 

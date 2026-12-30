@@ -1175,7 +1175,10 @@ async function api(request, env, url, usuario) {
     if (ruta === '/turnos-extra' && metodo === 'GET') {
       const r = await tex.delMes(env, url.searchParams.get('mes') || tex.mesDeHoy());
       if (r.error) return error(r.error, r.status);
-      return json(r);
+      return json({ ...r, puede_registrar: tex.puedeRegistrar(env, usuario.usuario) });
+    }
+    if (metodo !== 'GET' && !tex.puedeRegistrar(env, usuario.usuario)) {
+      return error('Los turnos extra los registran José y Joaquín Garrido; su cuenta solo los ve', 403);
     }
     if (ruta === '/turnos-extra' && metodo === 'POST') {
       const r = await tex.registrar(env, usuario.usuario, cuerpo);

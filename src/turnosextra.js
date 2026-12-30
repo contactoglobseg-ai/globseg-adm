@@ -15,10 +15,15 @@ import { buscar, primero, insertar, borrar, anotar } from './datos.js';
 export const MIGRACION = '20261230160000_turnos_extra.sql';
 export const MONTO_MAXIMO = 2000000;
 
-export const puede = (env, usuario) =>
-  String(env.TURNOS_EXTRA_USUARIOS || '').split(',')
+const enLista = (lista, usuario) =>
+  String(lista || '').split(',')
     .map((u) => u.trim().toLowerCase()).filter(Boolean)
     .includes(String(usuario || '').toLowerCase());
+/** Registran y quitan: TURNOS_EXTRA_USUARIOS (José y Joaquín). */
+export const puedeRegistrar = (env, usuario) => enLista(env.TURNOS_EXTRA_USUARIOS, usuario);
+/** Ven sin tocar: TURNOS_EXTRA_VEN (Sebastián y Victor, desde el 30-12-2026). */
+export const puede = (env, usuario) =>
+  puedeRegistrar(env, usuario) || enLista(env.TURNOS_EXTRA_VEN, usuario);
 
 export async function tablaLista(env) {
   try { await buscar(env, 'turnos_extra?select=id&limit=1'); return true; } catch { return false; }
