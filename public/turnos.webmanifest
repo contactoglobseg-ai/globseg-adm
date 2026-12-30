@@ -1,0 +1,13 @@
+{
+  "name": "Turnos extra · Seguridad Garridos",
+  "short_name": "Turnos extra",
+  "start_url": "/turnos.html",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b2a4a",
+  "theme_color": "#0b2a4a",
+  "lang": "es-CL",
+  "icons": [
+    { "src": "/logo.png", "sizes": "560x560", "type": "image/png", "purpose": "any" }
+  ]
+}

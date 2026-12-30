@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Turnos extra · Seguridad Garridos</title>
+<link rel="manifest" href="turnos.webmanifest">
+<meta name="theme-color" content="#0b2a4a">
+<link rel="apple-touch-icon" href="logo.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Turnos extra">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;700&family=Archivo:wght@400;500;600;700&display=swap">
+<script>
+// Antes de pintar nada: si hay tema o tamaño guardados, se aplican ya. Si algo
+// falla acá, la página igual carga con los valores por defecto.
+//
+// Sigue estando escrito acá dentro, repetido en cada página, y a propósito: en
+// un archivo aparte el navegador lo baja después del primer pintado y quien usa
+// modo oscuro ve un destello blanco en cada carga, que es justo lo que este
+// script existe para evitar.
+try {
+  var t = localStorage.getItem("globseg.tema");
+  if (t === "claro" || t === "oscuro") document.documentElement.dataset.tema = t;
+  var e = localStorage.getItem("globseg.escala");
+  if (e) document.documentElement.style.setProperty("--escala", e);
+} catch (_) {}
+</script>
+<link rel="stylesheet" href="apariencia.css">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+
+<a class="saltar" href="#app">Saltar al contenido</a>
+
+<aside class="lateral" id="lateral" aria-label="Secciones">
+  <div class="lateral__marca">
+    <img src="logo.png" alt="">
+    <span>
+      <b>Turnos extra</b>
+      <span>Seguridad Garridos</span>
+    </span>
+  </div>
+  <nav class="lateral__nav" id="pestanas">
+    <div class="lateral__sel" id="lateral-sel" aria-hidden="true"></div>
+  </nav>
+  <div class="lateral__pie">
+    <div class="quien" id="quien"></div>
+    <a class="bt bt--fino bt--chico" href="https://adm.seggarridos.com/">Ir al panel</a>
+    <div class="ajustes">
+      <div class="segmento" role="group" aria-label="Apariencia" id="seg-tema">
+        <button type="button" data-tema="claro">Claro</button>
+        <button type="button" data-tema="oscuro">Oscuro</button>
+        <button type="button" data-tema="auto">Auto</button>
+      </div>
+      <div class="segmento segmento--letra" role="group" aria-label="Tamaño de la letra" id="seg-letra">
+        <button type="button" data-escala="0.875" aria-label="Letra chica">A</button>
+        <button type="button" data-escala="1" aria-label="Letra normal">A</button>
+        <button type="button" data-escala="1.125" aria-label="Letra grande">A</button>
+        <button type="button" data-escala="1.25" aria-label="Letra muy grande">A</button>
+      </div>
+    </div>
+  </div>
+</aside>
+<div class="velo" id="velo" hidden></div>
+
+<div class="columna">
+  <header class="barra" id="barra">
+    <button class="barra__menu" id="abrir-lateral" type="button"
+            aria-label="Secciones" aria-expanded="false" aria-controls="lateral">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" aria-hidden="true">
+        <path d="M4 7h16M4 12h16M4 17h16"/>
+      </svg>
+    </button>
+    <!-- Dónde estoy: en teléfono la lateral no se ve, y sin esto la pantalla
+         no dice en qué sección está uno. -->
+    <div class="barra__donde">
+      <span class="barra__grupo" id="donde-grupo"></span>
+      <h1 class="barra__tit" id="donde-vista">Turnos extra</h1>
+    </div>
+  </header>
+
+  <main id="app">
+    <p class="cargando">Cargando…</p>
+  </main>
+</div>
+
+<script src="apariencia.js"></script>
+<script src="comun.js"></script>
+<script src="turnosextra.js"></script>
+<script>
+"use strict";
+/* Turnos extra: la página aparte que José instala en el celular (30-12-2026).
+ * Es la misma sección de Operaciones → Turnos extra del panel, sola: misma
+ * cuenta, mismos datos (ver turnosextra.js). Solo José y Joaquín la ven. */
+const VISTAS = {
+  turnosextra: { rotulo: "Turnos extra", pintar: pintarTurnosExtra, solo: u => Boolean(u && u.turnos_extra) },
+};
+const GRUPOS = [{ rotulo: "Turnos extra", vistas: ["turnosextra"] }];
+function sinNada() {
+  return aviso("ojo", "Esta página es solo para José y Joaquín Garrido",
+    "Su cuenta no registra turnos extra. Vuelva al panel de administración.");
+}
+conectarApariencia();
+arrancar();
+</script>
+</body>
+</html>

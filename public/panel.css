@@ -993,3 +993,12 @@ details.anuladas table{margin-top:8px}
 .tex-tabla{overflow-x:auto}
 .tex-tabla table{min-width:520px}
 tr.tex-total td{font-weight:600;background:var(--sup-2)}
+.tex-solo-angosto{display:none}
+@media (max-width:600px){
+  .tex-tabla table{min-width:0}
+  .tex-solo-ancho{display:none}
+  .tex-solo-angosto{display:block}
+  .tex-tabla td,.tex-tabla th{padding:10px 8px}
+  .tex-cifras{padding:4px 12px 12px;gap:8px}
+  .tex-cifras b{font-size:1rem}
+}
