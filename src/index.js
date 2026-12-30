@@ -38,6 +38,7 @@ import * as notasVenta from './notas.js';
 import * as contab from './contabilidad.js';
 import * as vac from './vacaciones.js';
 import * as liq from './liquidaciones.js';
+import * as tex from './turnosextra.js';
 import { redireccionHttps, cabecerasSeguridad, conCabeceras, soloHttps }
   from './seguridad.js';
 import { ipDe, huellaDe, revisarLimite, limpiarHuellas, MENSAJES as MENSAJES_LIMITE,
@@ -360,7 +361,8 @@ async function api(request, env, url, usuario) {
     : {};
 
   if (ruta === '/yo') {
-    return json({ usuario: sinClave(usuario), quien_borra: await quienBorra(env) });
+    return json({ usuario: { ...sinClave(usuario), turnos_extra: tex.puede(env, usuario.usuario) },
+                  quien_borra: await quienBorra(env) });
   }
 
   if (ruta === '/clave' && metodo === 'POST') {
@@ -1159,6 +1161,36 @@ async function api(request, env, url, usuario) {
   // liquidaciones y la nómina de pago— **exige `rrhh`** aunque la cuenta haya
   // entrado por la otra puerta. Sin eso, quien arma la carpeta de cobro vería
   // de paso el sueldo y la cuenta bancaria de cada guardia.
+  // ------------------------------------------------------------ turnos extra
+  //
+  // Lo que José anotaba en papel (30-12-2026). Solo las cuentas de
+  // TURNOS_EXTRA_USUARIOS registran, quitan y ven. Ver src/turnosextra.js.
+  if (ruta === '/turnos-extra' || ruta.startsWith('/turnos-extra/')) {
+    if (!tex.puede(env, usuario.usuario)) {
+      return error('Los turnos extra los registran José y Joaquín Garrido', 403);
+    }
+    if (!(await tex.tablaLista(env))) {
+      return json({ sin_migracion: true, error: `Falta aplicar la migración ${tex.MIGRACION} en Supabase.` }, 503);
+    }
+    if (ruta === '/turnos-extra' && metodo === 'GET') {
+      const r = await tex.delMes(env, url.searchParams.get('mes') || tex.mesDeHoy());
+      if (r.error) return error(r.error, r.status);
+      return json(r);
+    }
+    if (ruta === '/turnos-extra' && metodo === 'POST') {
+      const r = await tex.registrar(env, usuario.usuario, cuerpo);
+      if (r.error) return json({ error: r.error, duplicado: Boolean(r.duplicado) }, r.status);
+      return json(r, 201);
+    }
+    const mT = ruta.match(/^\/turnos-extra\/(\d+)$/);
+    if (mT && metodo === 'DELETE') {
+      const r = await tex.quitar(env, usuario.usuario, Number(mT[1]));
+      if (r.error) return error(r.error, r.status);
+      return json(r);
+    }
+    return error('No encontrado', 404);
+  }
+
   // ------------------------------------------------------------ liquidaciones
   //
   // Las del ERP, que RRHH sube por mes y cada guardia ve en asistencia. Hay

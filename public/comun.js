@@ -159,6 +159,9 @@ function navegacion() {
   const puede = k => {
     const m = VISTAS[k] && VISTAS[k].modulo;
     if (!VISTAS[k]) return false;
+    // `solo` es para lo que no se reparte por módulo sino por persona, como
+    // los turnos extra (José y Joaquín): decide el servidor en /yo.
+    if (VISTAS[k].solo && !VISTAS[k].solo(estado.usuario)) return false;
     if (!m) return true;
     return (Array.isArray(m) ? m : [m]).some(x => estado.usuario.permisos.includes(x));
   };

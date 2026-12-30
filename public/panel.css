@@ -983,3 +983,13 @@ details.anuladas table{margin-top:8px}
 .ini-liq b{flex-basis:100%;font-size:1rem}
 .ini-liq span{font-size:.86rem;color:var(--texto-2)}
 .ini-liq .ini-liq__ir{margin-left:auto;font-weight:600;color:var(--acento)}
+
+/* Turnos extra (30-12-2026) */
+.tex-cifras{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:4px 16px 12px}
+.tex-cifras div{background:var(--sup-2);border:1px solid var(--borde-suave);border-radius:var(--r);padding:10px 12px}
+.tex-cifras b{display:block;font-size:1.15rem}
+.tex-cifras span{font-size:.78rem;color:var(--texto-3)}
+.tex-sub{font-size:.85rem;margin:10px 16px 4px;color:var(--texto-2)}
+.tex-tabla{overflow-x:auto}
+.tex-tabla table{min-width:520px}
+tr.tex-total td{font-weight:600;background:var(--sup-2)}

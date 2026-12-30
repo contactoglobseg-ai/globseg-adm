@@ -26,6 +26,7 @@
     "VACACIONES_APRUEBAN": "jgarridoh,jgarridob",
     // Quién sube y quita las liquidaciones del ERP (src/liquidaciones.js).
     // El resto con permiso de sueldos solo las ve.
+    "TURNOS_EXTRA_USUARIOS": "jgarridoh,jgarridob",
     "LIQUIDACIONES_SUBEN": "jgarridob",
     // Quiénes aprueban las órdenes de compra emitidas (src/compras.js).
     "OC_APRUEBAN": "jgarridoh,jgarridob",
