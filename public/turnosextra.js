@@ -43,7 +43,7 @@ async function pintarTurnosExtra(mensaje) {
     ${registra ? "" : aviso("ojo", "Solo consulta", "Los turnos extra los registran José y Joaquín Garrido. Su cuenta los puede ver y descargar en Excel.")}
     <section class="caja" style="max-width:860px"${registra ? "" : " hidden"}>
       <div class="caja__tit"><h2>Registrar turno extra</h2>
-        <span class="nota">Lo registran solo José y Joaquín</span></div>
+        <span class="nota">Lo registra gerencia</span></div>
       <form id="f-tex">
         <div class="rejilla">
           <label class="campo" style="grid-column:1/-1"><span>Guardia</span>
